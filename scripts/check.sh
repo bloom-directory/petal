@@ -29,4 +29,5 @@ test "$(wasm-tools component wit fixtures/components/prepared-status.wasm | grep
 test "$(wasm-tools component wit fixtures/components/prepared-attempt.wasm | grep -c 'import bloom:prepared-sign/signing@0.1.0' || true)" = 1
 test "$(wasm-tools component wit fixtures/components/prepared-attempt-status.wasm | grep -c 'import bloom:prepared-sign/signing@0.1.0' || true)" = 0
 scripts/test-release-artifacts.sh
+sh scripts/test-scaffold.sh
 sh scripts/test-component-reproducibility.sh "$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/petal-repro.XXXXXX")"

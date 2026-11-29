@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-builder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "bloom-petal-contract",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bloom-petal-builder",
  "bloom-petal-contract",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hex",
  "serde",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "bloom-petal-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-dyn-abi",
  "alloy-primitives",
