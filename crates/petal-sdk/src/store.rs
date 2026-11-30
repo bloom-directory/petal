@@ -5,12 +5,15 @@
 //! holds, so the code around it runs in a test.
 //!
 //! These read and write the state namespace. There is no JSON helper for
-//! secrets on purpose: a decode error quotes what it could not parse. Read a
-//! secret with [`crate::sdk::store_get_secret`] and decode it where the error
-//! text is under the route's control.
+//! secrets on purpose: a decode error quotes what it could not parse. So the
+//! JSON helpers refuse a key under `creds/`, which the SDK keeps in the
+//! secret namespace. Read a secret with [`crate::sdk::store_get_secret`] and
+//! decode it yourself, keeping serde's text out of the error: it can quote
+//! the value.
+//! [`list_names`] returns key names only, so it does list under `creds/`.
 
 use crate::host::{BloomHost, Host};
-use crate::{DispatchResponse, backend, host_error, is_safe_segment};
+use crate::{DispatchResponse, backend, host_error, is_safe_segment, sdk};
 
 /// The most key bytes [`list_names`] accepts from one listing.
 pub const LIST_MAX_BYTES: usize = 256 * 1024;
@@ -18,7 +21,8 @@ pub const LIST_MAX_BYTES: usize = 256 * 1024;
 /// Read and decode the record at `key`. A missing key is `Ok(None)`.
 ///
 /// Errors: [`host_error`] for a failed read, including `-4` for a value over
-/// `max_bytes`; `-4` when the stored bytes are not a `T`.
+/// `max_bytes`; `-4` when the stored bytes are not a `T`, or when `key` is
+/// under `creds/`.
 pub fn get_json<T: serde::de::DeserializeOwned>(
     key: &str,
     max_bytes: usize,
@@ -32,6 +36,7 @@ pub fn get_json_with<H: Host, T: serde::de::DeserializeOwned>(
     key: &str,
     max_bytes: usize,
 ) -> Result<Option<T>, DispatchResponse> {
+    not_secret(key)?;
     let Some(bytes) = host.store_get_opt(key, max_bytes).map_err(host_error)? else {
         return Ok(None);
     };
@@ -54,6 +59,7 @@ pub fn put_json_with<H: Host, T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
 ) -> Result<(), DispatchResponse> {
+    not_secret(key)?;
     let bytes = encode(key, value)?;
     host.store_put(key, &bytes, false).map_err(host_error)
 }
@@ -77,6 +83,7 @@ pub fn put_json_new_with<H: Host, T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
 ) -> Result<(), DispatchResponse> {
+    not_secret(key)?;
     let bytes = encode(key, value)?;
     host.store_put_new(key, &bytes, false).map_err(host_error)
 }
@@ -123,6 +130,17 @@ pub fn list_names_with<H: Host>(
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+/// Refuse a key the SDK keeps in the secret namespace, before the host is
+/// asked for it.
+fn not_secret(key: &str) -> Result<(), DispatchResponse> {
+    if sdk::is_secret_key(key, false) {
+        return Err(backend(format!(
+            "store key {key} holds a secret: petal::store's JSON helpers do not read or write secrets"
+        )));
+    }
+    Ok(())
 }
 
 fn encode<T: serde::Serialize + ?Sized>(key: &str, value: &T) -> Result<Vec<u8>, DispatchResponse> {
@@ -273,10 +291,11 @@ mod tests {
             list_names_with(&mut host, "drafts/alice/", ".json").unwrap(),
             ["12", "7"]
         );
-        // With no suffix a name is the whole last segment.
+        // With no suffix a name is the whole last segment. Bloom's store
+        // leaves dot-named keys out of a listing.
         assert_eq!(
             list_names_with(&mut host, "drafts/alice/", "").unwrap(),
-            ["...json", ".json", "12.json", "7.json", "notes.txt"]
+            ["12.json", "7.json", "notes.txt"]
         );
         assert!(
             list_names_with(&mut host, "drafts/carol/", ".json")
@@ -297,6 +316,33 @@ mod tests {
         assert!(message.contains("must end in '/'"), "{message}");
         assert!(host.calls().is_empty());
         assert_eq!(list_names_with(&mut host, "", ".json").unwrap(), ["top"]);
+    }
+
+    #[test]
+    fn the_json_helpers_refuse_a_secret_key_before_the_host_is_asked() {
+        let mut host = FakeHost::new();
+        host.with_state("creds/alice/api.json", br#""sk_live_9f8e7d""#);
+        let refused = |response: DispatchResponse| {
+            let (code, message) = error(response);
+            assert_eq!(code, -4);
+            assert!(
+                message.starts_with("store key creds") && message.contains(" holds a secret"),
+                "{message}"
+            );
+            assert!(!message.contains("sk_live"), "{message}");
+        };
+        refused(get_json_with::<_, Draft>(&mut host, "creds/alice/api.json", 1024).unwrap_err());
+        refused(put_json_with(&mut host, "creds/alice/api.json", &draft()).unwrap_err());
+        refused(put_json_new_with(&mut host, "creds/alice/new.json", &draft()).unwrap_err());
+        refused(get_json_with::<_, Draft>(&mut host, "creds", 1024).unwrap_err());
+        assert!(host.calls().is_empty());
+        assert_eq!(
+            host.secret("creds/alice/api.json"),
+            Some(&br#""sk_live_9f8e7d""#[..])
+        );
+        assert_eq!(host.secret("creds/alice/new.json"), None);
+        // A key that only starts with the same letters is state.
+        put_json_with(&mut host, "credsx/7.json", &draft()).unwrap();
     }
 
     #[test]

@@ -63,34 +63,42 @@
     `sdk::store_get_secret` reads the secret namespace, which `store_get`
     reads only under `creds/`. `petal::store::get_json`, `put_json`,
     `put_json_new` and `list_names(prefix, suffix)` read, write and list JSON
-    records and return route errors.
+    records and return route errors. The JSON helpers refuse a key under
+    `creds/`, so a secret is never quoted in a decode error.
   - `petal::host::Host` has one method per `petal::sdk` host call, and
     `petal::host::BloomHost` calls Bloom. They are in a module, not at the
     root, so a Petal that re-exports `petal::*` beside a `Host` of its own
     still builds. `petal::testing::FakeHost` is an in-memory host for tests:
     a store, a secret store and a VFS, scripted HTTP, chain, signing, key and
     outbox replies, and a log of every call. It classifies a scripted failure
-    as the SDK classifies Bloom's, and runs the checks the SDK runs before a
-    signing or outbox call. `petal::testing::bloom_error` builds the same
-    errors for a Petal's own test host.
+    as the SDK classifies Bloom's, runs the checks the SDK runs before a
+    signing or outbox call, and applies Bloom's store key rules.
+    `petal::testing::bloom_error` builds the same errors for a Petal's own
+    test host.
   - `SdkError` converts to `String` as `sdk::describe_error`'s text, so `?`
     passes a failed host call out of a function that returns
     `Result<_, String>`.
-  - `sdk::eth_call(chain, to, data)` sends the `eth_call` shape Bloom accepts
+  - `sdk::eth_call(chain, to, data)` calls a contract at the latest block
     and decodes the result.
   - `petal::units::parse_units` and `format_units` convert token amounts to
     and from base units as decimal strings, for any `uint256`.
   - `petal::validate_record_id` checks an id before it names a store key or
-    a path.
+    a path. It refuses an id that starts with `.`, which Bloom's store would
+    leave out of its listings.
   - The scaffold's domain code takes a `petal::host::Host`, and its tests
     run against `FakeHost`.
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
     Bloom resolved, `claim.sign_request(&account, …)`. A wallet id string is
     still accepted.
-  - None of this breaks a Petal that moves to this SDK. `FakeHost` is behind
-    a new `testing` feature, enabled under `[dev-dependencies]`, and the SDK
-    refuses to build for `wasm32` with it on. The fixtures `petal::testing`
-    already had compile without it, as before.
+  - A Petal that moves to this SDK builds as before, with one exception:
+    `sign_request` and `batch_request` now take the account or a shared
+    reference to an `AsRef<str>` type, such as `&str` or `&String`. Other
+    shapes that compiled before no longer do, such as `wallet.as_ref()`,
+    `&mut String` and `&Rc<String>`. No first-party Petal uses them.
+    `FakeHost` is behind a new `testing` feature, enabled under
+    `[dev-dependencies]`, and the SDK refuses to build for `wasm32` with it
+    on. The fixtures `petal::testing` already had compile without it, as
+    before.
   - To do in a later, breaking release: move the rest of `petal::testing`
     behind the feature, and take only the account in `sign_request` and
     `batch_request`.

@@ -265,13 +265,15 @@ copy it from another Petal:
 
 - Route errors: `petal::not_found`, `denied`, `invalid` and `backend`. For a
   failed host call, `petal::host_error(&err)` picks the code from Bloom's
-  status and keeps its reason. Call it straight after the failing call. A
+  status and, with `host-error-detail`, keeps its reason. Call it straight
+  after the failing call. A
   backend failure whose text says `not found` or `invalid` is classified as
   that status, so map chain-read errors yourself.
 - Store: `sdk::store_get_opt` for a key that may be missing,
   `sdk::store_get_secret` for a value written with `secret = true`, and
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
-  records.
+  records. The JSON helpers refuse a key under `creds/`; decode a secret
+  yourself and keep serde's text, which can quote it, out of the error.
 - Chain: `sdk::eth_call(chain, to, data)`.
 - Amounts: `petal::units::{parse_units, format_units}`, on decimal strings.
 - Ids: `petal::validate_record_id` before an id reaches a store key or path.
@@ -284,7 +286,9 @@ Code in the route crate that calls Bloom takes a
 run off `wasm32`. A route file passes `petal::host::BloomHost`. A test passes
 `petal::testing::FakeHost`: seed its store and files, script the HTTP, chain,
 signing and outbox replies, including Bloom's refusal messages, then assert
-on `host.calls()`. Do not define a host trait or a fake of your own.
+on `host.calls()`. Do not define a host trait of your own. Write a fake of
+your own, as an `impl petal::host::Host`, only for what `FakeHost` cannot
+script, such as a signing, key or outbox reply computed from the request.
 `FakeHost` needs the SDK's `testing` feature; enable it under
 `[dev-dependencies]` only.
 

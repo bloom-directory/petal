@@ -328,8 +328,8 @@ impl core::error::Error for SdkError {}
 
 /// Lets `?` pass a failed host call out of a function that returns
 /// `Result<_, String>`. The text is [`sdk::describe_error`], read when the
-/// conversion runs, so it keeps Bloom's reason as long as `?` follows the
-/// failing call directly.
+/// conversion runs, so under the `host-error-detail` feature it keeps
+/// Bloom's reason as long as `?` follows the failing call directly.
 impl From<SdkError> for String {
     fn from(err: SdkError) -> Self {
         sdk::describe_error(&err)
@@ -648,9 +648,9 @@ pub mod sdk {
 
     /// Call a contract at the latest block and return what it returned.
     ///
-    /// `to` is a `0x` address and `data` the encoded call. This sends the one
-    /// `eth_call` shape Bloom's chain host accepts, a call object with `to`
-    /// and `data` and then `"latest"`, and decodes the hex string it answers
+    /// `to` is a `0x` address and `data` the encoded call. This sends a call
+    /// object with `to` and `data` and then `"latest"`, the only block
+    /// Bloom's chain host reads, and decodes the hex string it answers
     /// with. A revert is Bloom's error, not an `Ok` with revert data. The
     /// route needs the `bloom:chain.read` capability.
     pub fn eth_call(chain_name: &str, to: &str, data: &[u8]) -> Result<Vec<u8>, SdkError> {
@@ -828,9 +828,15 @@ pub mod sdk {
 
     /// Whether a write or an unqualified read of `key` uses the secret
     /// namespace.
-    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn is_secret_key(key: &str, secret: bool) -> bool {
         namespace_for_key(key, secret) == SECRET_NS
+    }
+
+    /// `key` as Bloom's store receives it: under the namespace a write or an
+    /// unqualified read of it uses.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn namespaced_key(key: &str, secret: bool) -> String {
+        format!("{}/{key}", namespace_for_key(key, secret))
     }
 
     fn namespace_for_key(key: &str, secret: bool) -> &'static str {
@@ -1960,19 +1966,23 @@ pub fn host_error(err: impl core::borrow::Borrow<SdkError>) -> DispatchResponse 
 /// Validate an id that names a stored record, such as a draft, before it
 /// becomes part of a store key or a VFS path.
 ///
-/// An id is 1 to 128 ASCII letters, digits, `-`, `_` or `.`, and not `.` or
-/// `..`. So it is always one path segment and cannot reach another record's
-/// key. Nothing is trimmed: a padded id is refused, not repaired.
+/// An id is 1 to 128 ASCII letters, digits, `-`, `_` or `.`, and does not start
+/// with `.`. So it is always one path segment and stays in its directory. On a
+/// case-insensitive volume Bloom's store treats ids that differ only in case as
+/// one. Bloom's store leaves a dot-named key out of its listings and names its
+/// own temporary files `.<name>.tmp`, so a record under such an id would be
+/// missing from every list and could be overwritten. Nothing is trimmed: a
+/// padded id is refused, not repaired.
 pub fn validate_record_id(value: &str) -> Result<&str, String> {
     let valid = (1..=128).contains(&value.len())
-        && is_safe_segment(value)
+        && !value.starts_with('.')
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
     if valid {
         Ok(value)
     } else {
-        Err("id must be 1-128 letters, digits, '-', '_' or '.', and not '.' or '..'".into())
+        Err("id must be 1-128 letters, digits, '-', '_' or '.', and must not start with '.'".into())
     }
 }
 
@@ -2711,8 +2721,8 @@ mod route_error_tests {
             "a",
             "order-12_v2.json",
             "A.b",
-            ".hidden",
-            "...",
+            "a.",
+            "7.tmp",
             &"x".repeat(128),
         ] {
             assert_eq!(validate_record_id(id), Ok(id), "{id:?}");
@@ -2721,6 +2731,11 @@ mod route_error_tests {
             "",
             ".",
             "..",
+            "...",
+            // Bloom's store hides a dot-named key from its listings, and
+            // `.7.tmp` is its temporary file for the key `7`.
+            ".hidden",
+            ".7.tmp",
             "a/b",
             "../a",
             "a\\b",

@@ -71,7 +71,7 @@ const HOST_CALLS: &[&str] = &[
 /// with no reply left fails with an error that says which. Every call is
 /// logged in order.
 ///
-/// It behaves as the SDK does in front of Bloom:
+/// It follows Bloom in these ways:
 ///
 /// - A scripted failure is the message Bloom would send, such as
 ///   `"denied: USER_REJECTED: the owner declined"`. It is classified into an
@@ -87,6 +87,40 @@ const HOST_CALLS: &[&str] = &[
 ///   `denied: store key already exists`, and `store_del_if_value` answers
 ///   `not found` for a missing key and `denied: store key value changed` for
 ///   another value.
+/// - A store key follows Bloom's rule, checked with its namespace: at most
+///   512 bytes, no `\` or NUL, and no empty, `.` or `..` segment. A key
+///   with a dot-named segment, such as `.lock`, is kept but left out of
+///   `store_list`.
+/// - Bloom keeps each key as a file, so a key cannot sit under another key
+///   or hold one. A write, read or delete that tries fails with Bloom's
+///   `backend: store …` message, or `store_put_new` with `denied: store key
+///   already exists`. The text after `backend: store <call>:` is the
+///   operating system's, as Linux words it: macOS refuses a delete of a
+///   directory with `Operation not permitted (os error 1)` instead.
+///
+/// It does not check Bloom's policy or the filesystem under Bloom's store,
+/// so a test passes here for a call Bloom refuses on these grounds:
+///
+/// - What the Petal's manifest declares: its capabilities, store namespaces
+///   and which of them hold secrets, network rules and signing intents.
+/// - That `http_fetch` uses `https` on the default port.
+/// - The chain reads Bloom allows: `eth_chainId`, `eth_getBalance`,
+///   `eth_getCode`, `eth_call` and `eth_getTransactionReceipt`, at the latest
+///   block only, on the chains the Machine configures. A scripted reply
+///   answers any chain, method and parameters; a test that cares checks them
+///   in [`FakeHost::on_chain`].
+/// - Which VFS paths a read, write or list may reach. Bloom refuses another
+///   account's or wallet's files, and any Petal's.
+/// - That signing, staging and the outbox calls are for the dispatch's own
+///   wallet, from a route Bloom trusts.
+/// - That Bloom keeps one store per account, beside the keys the manifest
+///   shares across accounts. `FakeHost` is one store.
+/// - Bloom's size caps, such as 1 MiB of random bytes and 8 MiB of HTTP
+///   response.
+/// - The filesystem's own behaviour: a path segment over 250 bytes, keys
+///   that differ only in case on a case-insensitive volume, and a directory
+///   Bloom leaves behind after its last key is deleted, which then cannot
+///   become a key.
 ///
 /// The methods [`Host`] builds from others are logged, scripted and failed
 /// under the call that reaches Bloom: `store_get` as `store_get_opt`,
@@ -171,16 +205,17 @@ impl FakeHost {
     /// Seed a state key, as `store_put(key, value, false)` would. A key
     /// under `creds/` is seeded in the secret namespace, where the SDK keeps
     /// it.
+    ///
+    /// Panics on a key Bloom's store refuses, and on one under or over a key
+    /// already seeded.
     pub fn with_state(&mut self, key: &str, value: &[u8]) -> &mut Self {
-        self.namespace(key, false)
-            .insert(key.to_owned(), value.to_vec());
-        self
+        self.seed(key, value, false)
     }
 
-    /// Seed a secret, as `store_put(key, value, true)` would.
+    /// Seed a secret, as `store_put(key, value, true)` would. Panics as
+    /// [`FakeHost::with_state`] does.
     pub fn with_secret(&mut self, key: &str, value: &[u8]) -> &mut Self {
-        self.secrets.insert(key.to_owned(), value.to_vec());
-        self
+        self.seed(key, value, true)
     }
 
     /// Seed a VFS file, such as an account's `address.evm`.
@@ -381,6 +416,68 @@ impl FakeHost {
         }
     }
 
+    fn seed(&mut self, key: &str, value: &[u8], secret: bool) -> &mut Self {
+        if let Err(message) = self.put(key, value, secret, false) {
+            panic!("FakeHost: cannot seed store key {key:?}: {message}");
+        }
+        self
+    }
+
+    /// Write a key as Bloom's store does, or return the message Bloom sends.
+    /// Bloom keeps each key as a file, so a key cannot sit under another key
+    /// or hold other keys.
+    fn put(&mut self, key: &str, value: &[u8], secret: bool, new: bool) -> Result<(), String> {
+        check_store_key(&sdk::namespaced_key(key, secret))?;
+        let namespace = self.namespace(key, secret);
+        if key
+            .match_indices('/')
+            .any(|(at, _)| namespace.contains_key(&key[..at]))
+        {
+            // What the operating system answers Bloom when the key's own
+            // directory is a file, and when one further up is.
+            return Err(match key.rsplit_once('/') {
+                Some((parent, _)) if namespace.contains_key(parent) => {
+                    "backend: store mkdir: File exists (os error 17)"
+                }
+                _ => "backend: store mkdir: Not a directory (os error 20)",
+            }
+            .into());
+        }
+        let directory = is_directory(namespace, key);
+        if new && (directory || namespace.contains_key(key)) {
+            return Err("denied: store key already exists".into());
+        }
+        if directory {
+            return Err("backend: store put: Is a directory (os error 21)".into());
+        }
+        namespace.insert(key.to_owned(), value.to_vec());
+        Ok(())
+    }
+
+    /// Refuse a read or a delete of `key` as Bloom does: for a key it
+    /// refuses, for one under another key, and for one that holds other
+    /// keys, which is a directory in Bloom's store.
+    fn check_key(&mut self, call: &str, key: &str, secret: bool) -> Result<(), SdkError> {
+        check_store_key(&sdk::namespaced_key(key, secret)).map_err(sdk::host_err)?;
+        let namespace = self.namespace(key, secret);
+        if key
+            .match_indices('/')
+            .any(|(at, _)| namespace.contains_key(&key[..at]))
+        {
+            return Err(sdk::host_err(format!(
+                "backend: store {call}: Not a directory (os error 20)"
+            )));
+        }
+        if is_directory(namespace, key) {
+            // macOS words a delete's refusal differently; the status is the
+            // same.
+            return Err(sdk::host_err(format!(
+                "backend: store {call}: Is a directory (os error 21)"
+            )));
+        }
+        Ok(())
+    }
+
     /// Log a call and apply a fault scripted for it.
     fn call(&mut self, name: &'static str, detail: &str) -> Result<(), SdkError> {
         self.calls.push(if detail.is_empty() {
@@ -413,6 +510,32 @@ fn reply<T>(scripted: Option<Result<T, String>>, call: &str) -> Result<T, SdkErr
 
 fn too_large(needed: usize) -> SdkError {
     SdkError::Host(HostStatus::BufferTooSmall { needed })
+}
+
+/// Bloom's rule for a store key, applied as Bloom applies it: to the key
+/// under its namespace. `Err` is the message Bloom sends. Keep this in step
+/// with `validate_key` in Bloom's `crates/bloom-petals/src/private_store.rs`.
+fn check_store_key(namespaced: &str) -> Result<(), String> {
+    if namespaced.len() > 512 {
+        return Err("invalid: invalid store key length".into());
+    }
+    if namespaced.contains('\\') || namespaced.contains('\0') {
+        return Err("invalid: store key is not relative".into());
+    }
+    if namespaced
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err("invalid: store key escapes namespace".into());
+    }
+    Ok(())
+}
+
+/// Whether `key` holds other keys, which makes it a directory in Bloom's
+/// store.
+fn is_directory(namespace: &BTreeMap<String, Vec<u8>>, key: &str) -> bool {
+    let below = format!("{key}/");
+    namespace.keys().any(|other| other.starts_with(&below))
 }
 
 impl Host for FakeHost {
@@ -530,6 +653,7 @@ impl Host for FakeHost {
 
     fn store_get_opt(&mut self, key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, SdkError> {
         self.call("store_get_opt", key)?;
+        self.check_key("get", key, false)?;
         match self.namespace(key, false).get(key) {
             Some(value) if value.len() > max_bytes => Err(too_large(value.len())),
             value => Ok(value.cloned()),
@@ -542,6 +666,7 @@ impl Host for FakeHost {
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SdkError> {
         self.call("store_get_secret", key)?;
+        self.check_key("get", key, true)?;
         match self.secrets.get(key) {
             Some(value) if value.len() > max_bytes => Err(too_large(value.len())),
             value => Ok(value.cloned()),
@@ -550,32 +675,30 @@ impl Host for FakeHost {
 
     fn store_put(&mut self, key: &str, value: &[u8], secret: bool) -> Result<(), SdkError> {
         self.call("store_put", key)?;
-        self.namespace(key, secret)
-            .insert(key.to_owned(), value.to_vec());
-        Ok(())
+        self.put(key, value, secret, false).map_err(sdk::host_err)
     }
 
     fn store_put_new(&mut self, key: &str, value: &[u8], secret: bool) -> Result<(), SdkError> {
         self.call("store_put_new", key)?;
-        let namespace = self.namespace(key, secret);
-        if namespace.contains_key(key) {
-            return Err(sdk::host_err("denied: store key already exists".into()));
-        }
-        namespace.insert(key.to_owned(), value.to_vec());
-        Ok(())
+        self.put(key, value, secret, true).map_err(sdk::host_err)
     }
 
     fn store_del(&mut self, key: &str) -> Result<(), SdkError> {
         self.call("store_del", key)?;
+        self.check_key("del", key, false)?;
         self.namespace(key, false).remove(key);
         Ok(())
     }
 
     fn store_del_if_value(&mut self, key: &str, expected: &[u8]) -> Result<(), SdkError> {
         self.call("store_del_if_value", key)?;
+        self.check_key("del_if_value read", key, false)?;
         let namespace = self.namespace(key, false);
         match namespace.get(key) {
-            None => Err(sdk::host_err(format!("not found: {key}"))),
+            None => Err(sdk::host_err(format!(
+                "not found: {}",
+                sdk::namespaced_key(key, false)
+            ))),
             Some(value) if value != expected => {
                 Err(sdk::host_err("denied: store key value changed".into()))
             }
@@ -588,10 +711,16 @@ impl Host for FakeHost {
 
     fn store_list(&mut self, prefix: &str, max_bytes: usize) -> Result<Vec<String>, SdkError> {
         self.call("store_list", prefix)?;
+        // Bloom checks the prefix as a key, less one trailing `/`, and leaves
+        // out every key with a dot-named segment.
+        let namespaced = sdk::namespaced_key(prefix, false);
+        check_store_key(namespaced.strip_suffix('/').unwrap_or(&namespaced))
+            .map_err(sdk::host_err)?;
         let keys: Vec<String> = self
             .namespace(prefix, false)
             .keys()
             .filter(|key| key.starts_with(prefix))
+            .filter(|key| !key.split('/').any(|part| part.starts_with('.')))
             .cloned()
             .collect();
         let size = keys.iter().map(String::len).sum::<usize>();
@@ -771,6 +900,205 @@ mod tests {
         );
         // A plain delete of a missing key succeeds, as in Bloom.
         host.store_del("locks/7").unwrap();
+    }
+
+    /// What every store call answers for `key`, a key Bloom refuses.
+    fn refused(host: &mut FakeHost, key: &str, reason: &str) {
+        type Call<'a> = &'a dyn Fn(&mut FakeHost) -> Result<(), SdkError>;
+        let calls: [Call; 7] = [
+            &|host| host.store_get_opt(key, 64).map(drop),
+            &|host| host.store_get_secret(key, 64).map(drop),
+            &|host| host.store_put(key, b"x", false),
+            &|host| host.store_put_new(key, b"x", false),
+            &|host| host.store_put(key, b"x", true),
+            &|host| host.store_del(key),
+            &|host| host.store_del_if_value(key, b"x"),
+        ];
+        for call in calls {
+            let error = call(host).unwrap_err();
+            assert_eq!(error, SdkError::Host(HostStatus::Invalid), "{key:?}");
+            if cfg!(feature = "host-error-detail") {
+                assert_eq!(sdk::describe_error(&error), reason, "{key:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_store_refuses_the_keys_bloom_refuses() {
+        let mut host = FakeHost::new();
+        for key in [
+            "",
+            "/drafts/7.json",
+            "drafts//7.json",
+            "drafts/7.json/",
+            "drafts/../7.json",
+            "drafts/./7.json",
+            "..",
+        ] {
+            refused(&mut host, key, "invalid: store key escapes namespace");
+        }
+        for key in ["drafts\\7.json", "drafts/7\0.json"] {
+            refused(&mut host, key, "invalid: store key is not relative");
+        }
+        // Bloom counts the namespace: `state/` and 506 bytes are 512.
+        refused(
+            &mut host,
+            &"x".repeat(507),
+            "invalid: invalid store key length",
+        );
+        assert!(host.state.is_empty() && host.secrets.is_empty());
+        // In segments the filesystem takes: `state/` and 3 × 168 bytes and 2
+        // slashes.
+        let longest = ["x".repeat(168), "y".repeat(168), "z".repeat(168)].join("/");
+        assert_eq!(longest.len(), 506);
+        host.store_put(&longest, b"x", false).unwrap();
+
+        // A prefix is checked as a key, less one trailing slash.
+        for prefix in ["/", "drafts//", "../", "drafts/../"] {
+            assert_eq!(
+                host.store_list(prefix, 1024).unwrap_err(),
+                SdkError::Host(HostStatus::Invalid),
+                "{prefix:?}"
+            );
+        }
+        for prefix in ["", "drafts", "drafts/", "drafts/a"] {
+            host.store_list(prefix, 1024).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_dot_named_key_is_kept_but_left_out_of_a_listing() {
+        let mut host = FakeHost::new();
+        host.store_put_new("trade/alice/.lock", b"held", false)
+            .unwrap();
+        host.store_put("trade/alice/7.json", b"{}", false).unwrap();
+        host.store_put("trade/.archive/3.json", b"{}", false)
+            .unwrap();
+        assert_eq!(host.store_get("trade/alice/.lock", 64).unwrap(), b"held");
+        assert_eq!(
+            host.store_list("trade/", 1024).unwrap(),
+            ["trade/alice/7.json"]
+        );
+        assert!(host.store_list("trade/alice/.l", 1024).unwrap().is_empty());
+        host.store_del_if_value("trade/alice/.lock", b"held")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_key_cannot_sit_under_another_key_or_hold_one() {
+        // `bloom_error` records a reason of its own, so read this one first.
+        let message = |error: SdkError, reason: &str| {
+            if cfg!(feature = "host-error-detail") {
+                assert_eq!(sdk::describe_error(&error), reason);
+            }
+            assert_eq!(error, bloom_error(reason));
+        };
+        // Bloom keeps `drafts/7` as a file, so it cannot also be a directory.
+        let mut host = FakeHost::new();
+        host.store_put("drafts/7", b"record", false).unwrap();
+        for new in [false, true] {
+            let result = if new {
+                host.store_put_new("drafts/7/plan.json", b"{}", false)
+            } else {
+                host.store_put("drafts/7/plan.json", b"{}", false)
+            };
+            message(
+                result.unwrap_err(),
+                "backend: store mkdir: File exists (os error 17)",
+            );
+        }
+        message(
+            host.store_put("drafts/7/a/plan.json", b"{}", false)
+                .unwrap_err(),
+            "backend: store mkdir: Not a directory (os error 20)",
+        );
+        // Reading or deleting under it is not "missing" either.
+        for key in ["drafts/7/plan.json", "drafts/7/a/plan.json"] {
+            message(
+                host.store_get_opt(key, 64).unwrap_err(),
+                "backend: store get: Not a directory (os error 20)",
+            );
+            message(
+                host.store_del(key).unwrap_err(),
+                "backend: store del: Not a directory (os error 20)",
+            );
+            message(
+                host.store_del_if_value(key, b"{}").unwrap_err(),
+                "backend: store del_if_value read: Not a directory (os error 20)",
+            );
+        }
+        assert_eq!(host.store_get_secret("drafts/7/plan.json", 64), Ok(None));
+        // And the other way round.
+        let mut host = FakeHost::new();
+        host.store_put("drafts/7/plan.json", b"{}", false).unwrap();
+        message(
+            host.store_put("drafts/7", b"record", false).unwrap_err(),
+            "backend: store put: Is a directory (os error 21)",
+        );
+        message(
+            host.store_put_new("drafts/7", b"record", false)
+                .unwrap_err(),
+            "denied: store key already exists",
+        );
+        assert_eq!(host.state("drafts/7"), None);
+        // Reading or deleting it is not "missing" either.
+        message(
+            host.store_get_opt("drafts/7", 64).unwrap_err(),
+            "backend: store get: Is a directory (os error 21)",
+        );
+        message(
+            host.store_del("drafts/7").unwrap_err(),
+            "backend: store del: Is a directory (os error 21)",
+        );
+        message(
+            host.store_del_if_value("drafts/7", b"record").unwrap_err(),
+            "backend: store del_if_value read: Is a directory (os error 21)",
+        );
+        assert_eq!(host.store_get_secret("drafts/7", 64), Ok(None));
+        // The two namespaces are separate directories.
+        host.store_put("drafts/7", b"secret", true).unwrap();
+        // A sibling whose name only starts the same way is no parent.
+        host.store_put("drafts/7.json", b"{}", false).unwrap();
+        host.store_put("drafts/70", b"{}", false).unwrap();
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "cannot seed store key \"keys/7/old\": backend: store mkdir: File exists (os error 17)"
+    )]
+    fn seeding_a_secret_under_another_secret_panics() {
+        FakeHost::new()
+            .with_secret("keys/7", b"k")
+            .with_secret("keys/7/old", b"k");
+    }
+
+    #[test]
+    fn a_missing_key_is_named_with_its_namespace_as_bloom_names_it() {
+        let mut host = FakeHost::new();
+        let error = host.store_del_if_value("locks/7", b"mine").unwrap_err();
+        if cfg!(feature = "host-error-detail") {
+            assert_eq!(sdk::describe_error(&error), "not found: state/locks/7");
+        }
+        assert_eq!(error, bloom_error("not found: state/locks/7"));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "cannot seed store key \"drafts//7.json\": invalid: store key escapes namespace"
+    )]
+    fn seeding_a_key_bloom_refuses_panics() {
+        FakeHost::new().with_state("drafts//7.json", b"{}");
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "cannot seed store key \"drafts/7/plan.json\": backend: store mkdir: File exists (os error 17)"
+    )]
+    fn seeding_a_key_under_another_key_panics() {
+        FakeHost::new()
+            .with_state("drafts/7", b"record")
+            .with_secret("other/7/plan.json", b"{}")
+            .with_state("drafts/7/plan.json", b"{}");
     }
 
     #[test]
