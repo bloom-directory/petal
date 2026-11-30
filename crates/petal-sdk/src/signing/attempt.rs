@@ -193,10 +193,11 @@ impl<C: Serialize + DeserializeOwned> Attempt<C> {
             return Ok(latest);
         }
         let state = latest.state(h, wallet)?;
-        if !matches!(state, AttemptState::Expired | AttemptState::Cancelled)
-            && !(matches!(state, AttemptState::Signed | AttemptState::PackageChanged)
-                && latest.action().spend == Spend::None)
-        {
+        let terminal = matches!(state, AttemptState::Expired | AttemptState::Cancelled);
+        let zero_spend_refresh =
+            matches!(state, AttemptState::Signed | AttemptState::PackageChanged)
+                && latest.action().spend == Spend::None;
+        if !(terminal || zero_spend_refresh) {
             return Err(SignHalt::state(
                 state,
                 "cannot renew; reconcile or retry the same write",
