@@ -29,6 +29,11 @@ pub fn eth_call_reply(bytes: &[u8]) -> String {
 /// such as `"denied: store key already exists"`. A Petal's own test host
 /// builds its failures with this, so they are classified, and their reasons
 /// recorded, as Bloom's are.
+///
+/// Call it when the fake's call fails, not while scripting replies. As with
+/// a real failure, the SDK records the reason when the error is built, and
+/// the next host call or `bloom_error` replaces it, so an error built in
+/// advance can reach [`sdk::describe_error`] with its status only.
 pub fn bloom_error(message: &str) -> SdkError {
     sdk::host_err(message.to_owned())
 }
@@ -620,10 +625,15 @@ impl Host for FakeHost {
         wallet: &str,
         chain: &str,
         outbox_id: &str,
-        _acknowledge_warnings: bool,
+        acknowledge_warnings: bool,
     ) -> Result<StagedTransaction, SdkError> {
         sdk::check_wallet(wallet)?;
-        self.call("tx_confirm", &format!("{wallet} {chain} {outbox_id}"))?;
+        // Logged so a test can show whether the code acknowledged Bloom's
+        // warnings for the owner.
+        self.call(
+            "tx_confirm",
+            &format!("{wallet} {chain} {outbox_id} acknowledge_warnings={acknowledge_warnings}"),
+        )?;
         next(&mut self.confirms, "tx_confirm")
     }
 
@@ -1402,9 +1412,14 @@ mod tests {
             host.calls(),
             [
                 "tx_stage alice base 0x1111111111111111111111111111111111111111",
-                "tx_confirm alice base 0001-abc",
+                "tx_confirm alice base 0001-abc acknowledge_warnings=false",
                 "tx_inspect alice base 0001-abc",
             ]
+        );
+        let _ = host.tx_confirm("alice", "base", "0001-abc", true);
+        assert_eq!(
+            host.calls().last().map(String::as_str),
+            Some("tx_confirm alice base 0001-abc acknowledge_warnings=true")
         );
         // An on-chain address is not a wallet id; the SDK says so first.
         let mut wrong = transaction();

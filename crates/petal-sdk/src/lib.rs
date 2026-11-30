@@ -22,7 +22,7 @@ getrandom::register_custom_getrandom!(component_getrandom);
 mod claim;
 pub use claim::{
     ClaimAsset, ClaimDebit, ClaimDestination, ClaimEffects, ClaimFee, ClaimNonce, ClaimOrigin,
-    ClaimWallet, CryptoSuite, PetalClaim, petal_use_claim,
+    CryptoSuite, PetalClaim, petal_use_claim,
 };
 
 mod review;
@@ -36,6 +36,7 @@ pub mod host;
 pub mod store;
 pub mod units;
 
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 // The `testing` feature adds an in-memory host to `petal::testing`. A
@@ -730,6 +731,10 @@ pub mod sdk {
     /// `store_put(key, value, true)` writes whatever the key. A missing key is
     /// `Ok(None)`. The bytes are confidential: keep them out of errors, logs
     /// and read responses.
+    ///
+    /// Keep secrets under `creds/`. [`store_del`] and [`store_list`] reach
+    /// the secret namespace only there, so a secret written under another
+    /// key can be read back but never deleted or listed.
     pub fn store_get_secret(key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, SdkError> {
         within(store::get(SECRET_NS, key).host()?, max_bytes)
     }
@@ -1673,8 +1678,8 @@ pub const ADDRESS_MAX_BYTES: usize = 128;
 /// what the host decided rather than re-validating a path capture. The fields
 /// are private so that, in normal use, the pair stays the one the host
 /// resolved. That is a discipline aid, not a security boundary:
-/// [`testing::wallet_account`], or a [`RawCtx`] passed to [`Ctx::bind`], can
-/// build any value. Bloom's host enforces the boundary: it refuses a guest VFS
+/// `petal::testing::wallet_account`, or a [`RawCtx`] passed to
+/// [`Ctx::bind`], can build any value. Bloom's host enforces the boundary: it refuses a guest VFS
 /// path into any wallet account but the selected one, and signing for any
 /// wallet but the trusted one.
 ///
@@ -1720,8 +1725,9 @@ pub fn wallet_account(ctx: &Ctx) -> Result<WalletAccount, DispatchResponse> {
 }
 
 impl WalletAccount {
-    /// Construct one directly. Only [`crate::testing`] may do this: a route
+    /// Construct one directly. Only `crate::testing` may do this: a route
     /// must go through [`wallet_account`] so the pair stays host-resolved.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn for_test(wallet: &str, number: u32) -> Self {
         Self {
             wallet: wallet.to_owned(),

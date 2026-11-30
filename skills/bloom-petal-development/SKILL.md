@@ -270,30 +270,36 @@ copy it from another Petal:
   status is kept whole. Call it straight after the failing call. A backend
   failure whose text says `not found` or `invalid` is classified as that
   status and keeps only the status, so map chain-read errors yourself.
-- Store: `sdk::store_get_opt` for a key that may be missing,
-  `sdk::store_get_secret` for a value written with `secret = true`, and
+- Store: `store_get_opt` for a key that may be missing, `store_get_secret`
+  for a value written with `secret = true`, and
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
-  records, secret ones under `creds/` included. Their errors never quote a
-  stored value. Where you decode stored bytes yourself, do the same: report
-  the key and serde's line and column, not serde's text, which can quote
-  the value.
-- Chain: `sdk::eth_call(chain, to, data)`.
+  records, secret ones under `creds/` included. Keep secrets under `creds/`:
+  `store_del` and `store_list` reach the secret namespace only there. The
+  JSON helpers' errors never quote a stored value. Where you decode stored
+  bytes yourself, do the same: report the key and serde's line and column,
+  not serde's text, which can quote the value.
+- Chain: `eth_call(chain, to, data)`.
 - Amounts: `petal::units::{parse_units, format_units}`, on decimal strings.
 - Ids: `petal::validate_record_id` before an id reaches a store key or path.
-- The account: `petal::wallet_account(ctx)`, `account.address_evm()`, and
-  `claim.sign_request(&account, …)`. List a `[wallet]` directory with
-  `petal::account_listing!()`; Bloom lists wallets itself.
+- The account: `petal::wallet_account(ctx)`, `account.address_evm_from(host)`,
+  and `claim.sign_request(&account, …)`; a claim takes the account, never a
+  wallet id. List a `[wallet]` directory with `petal::account_listing!()`;
+  Bloom lists wallets itself.
 
-Code in the route crate that calls Bloom takes a
-`&mut impl petal::host::Host` instead of calling `petal::sdk`, which cannot
-run off `wasm32`. A route file passes `petal::host::BloomHost`. A test passes
+Each host call above is a method of `petal::host::Host`, and each
+`petal::store` function has a `_with` form that takes one. Code in the route
+crate that calls Bloom takes a `&mut impl petal::host::Host` and calls it,
+as in `host.store_get_opt(&key, max_bytes)` or
+`petal::store::get_json_with(host, &key, max_bytes)`, instead of calling
+`petal::sdk`, which cannot run off `wasm32`. A route file passes
+`petal::host::BloomHost`. A test passes
 `petal::testing::FakeHost`: seed its store and files, script the HTTP, chain,
 signing and outbox replies, including Bloom's refusal messages, then assert
 on `host.calls()`. Do not define a host trait of your own. Write a fake of
 your own, as an `impl petal::host::Host`, only for what `FakeHost` cannot
 script, such as a signing, key or outbox reply computed from the request.
-`FakeHost` needs the SDK's `testing` feature; enable it under
-`[dev-dependencies]` only.
+`petal::testing`, `FakeHost`, `RouteCtx` and `wallet_account` included,
+needs the SDK's `testing` feature; enable it under `[dev-dependencies]` only.
 
 ## Declare least capabilities
 

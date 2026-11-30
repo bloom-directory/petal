@@ -4,12 +4,13 @@
 //! local `impl RouteIdentity` stays with the test, since it documents the route
 //! under test, but the `RawCtx` assembly and a fake host do not need repeating.
 //!
-//! `FakeHost` and its helpers exist only with the SDK's `testing` feature.
-//! Enable it under `[dev-dependencies]`, so they never compile into a
-//! component. The older fixtures here, [`RouteCtx`], [`MapVfs`] and
-//! [`wallet_account`], still compile without the feature, so tests written
-//! against earlier SDKs keep building. A later release moves them behind it
-//! too.
+//! The module exists only with the SDK's `testing` feature. Enable it under
+//! `[dev-dependencies]`, so it never compiles into a component:
+//!
+//! ```toml
+//! [dev-dependencies]
+//! petal = { package = "bloom-petal-sdk", …, features = ["testing"] }
+//! ```
 //!
 //! Production code must not reach for this module: [`crate::wallet_account`]
 //! is the only way a route should obtain a [`WalletAccount`].
@@ -17,9 +18,7 @@
 use crate::{Ctx, HostStatus, RawCtx, RouteIdentity, SdkError, VfsRead, WalletAccount};
 use std::collections::BTreeMap;
 
-#[cfg(any(test, feature = "testing"))]
 mod fake_host;
-#[cfg(any(test, feature = "testing"))]
 pub use fake_host::{FakeHost, bloom_error, eth_call_reply, http_response};
 
 /// A well-formed package hash for tests: 64 lowercase hex digits, as Bloom

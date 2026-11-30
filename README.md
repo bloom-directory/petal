@@ -171,7 +171,9 @@ Petal.
   would mislead.
 - **Store.** `sdk::store_get_opt` reads a key and returns `None` when it is
   missing. `sdk::store_get_secret` reads what `store_put(key, value, true)`
-  wrote; `store_get` finds a secret only under `creds/`.
+  wrote; `store_get` finds a secret only under `creds/`. Keep secrets under
+  `creds/`: `store_del` and `store_list` reach the secret namespace only
+  there, so a secret under another key cannot be deleted or listed.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and `list_names(prefix, suffix)` lists
   the records directly under a prefix. A key under `creds/` is a secret
@@ -187,8 +189,9 @@ Petal.
 - **`petal::validate_record_id`** checks an id that names a stored record,
   such as a draft, before it goes into a store key or a path.
 - **`PetalClaim::sign_request` and `batch_request`** take the
-  `&WalletAccount` Bloom resolved: `claim.sign_request(&account, …)`. A
-  wallet id string is still accepted for now.
+  `&WalletAccount` Bloom resolved: `claim.sign_request(&account, …)`, with
+  `account` from `petal::wallet_account(ctx)`. A wallet id string is no
+  longer accepted.
 
 ### One host interface
 
@@ -240,12 +243,18 @@ leaves out.
 In a function that returns `Result<_, String>`, `?` on a host call works:
 the error converts to `sdk::describe_error`'s text.
 
-`FakeHost` exists only with the SDK's `testing` feature. Enable it under
-`[dev-dependencies]`, as the scaffold does, so it never compiles into a
-component; the SDK refuses to build for `wasm32` with it. The older fixtures
-in `petal::testing`, `RouteCtx`, `MapVfs` and `wallet_account`, still compile
-without the feature for now, and a later release moves them behind it. Each
-`petal::store` function has a `_with` form that takes the host, as above.
+`petal::testing`, with `FakeHost`, `RouteCtx`, `MapVfs` and
+`wallet_account`, exists only with the SDK's `testing` feature. Enable it
+under `[dev-dependencies]`, as the scaffold does, so it never compiles into a
+component; the SDK refuses to build for `wasm32` with it:
+
+```toml
+[dev-dependencies]
+petal = { workspace = true, features = ["testing"] }
+```
+
+Each `petal::store` function has a `_with` form that takes the host, as
+above.
 
 ## Message review
 

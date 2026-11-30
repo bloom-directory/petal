@@ -87,28 +87,27 @@
   - `petal::validate_record_id` checks an id before it names a store key or
     a path. It refuses an id that starts with `.`, which Bloom's store would
     leave out of its listings.
-  - The scaffold's domain code takes a `petal::host::Host`, and its tests
-    run against `FakeHost`.
+  - The scaffold's tests run against `FakeHost`.
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
-    Bloom resolved, `claim.sign_request(&account, …)`. A wallet id string is
-    still accepted.
-  - A Petal that moves to this SDK builds as before, with two exceptions.
-    No first-party Petal meets either:
-    - `sign_request` and `batch_request` now take the account or a shared
-      reference to an `AsRef<str>` type, such as `&str` or `&String`. Other
-      shapes that compiled before no longer do, such as `wallet.as_ref()`,
-      `&mut String` and `&Rc<String>`.
+    Bloom resolved, `claim.sign_request(&account, …)`, so a claim cannot
+    name another wallet by a mistyped string.
+  - `petal::testing` is behind a new `testing` feature, enabled under
+    `[dev-dependencies]`, and the SDK refuses to build for `wasm32` with it
+    on.
+  - Breaking, for a Petal that moves to this SDK:
+    - `sign_request` and `batch_request` no longer take a wallet id. Pass
+      the account from `petal::wallet_account(ctx)` instead of
+      `account.wallet()`, a wallet string or a literal such as `"main"`.
+      CowSwap and Polymarket call them with a string today.
+    - All of `petal::testing`, including `RouteCtx`, `MapVfs`,
+      `wallet_account` and `PACKAGE_HASH`, needs the `testing` feature. A
+      Petal whose tests use it adds the SDK under `[dev-dependencies]` with
+      `features = ["testing"]`. Polymarket and Pendle use it today.
     - The root gains `backend`, `denied`, `invalid`, `not_found`,
       `host_error`, `validate_record_id`, `host`, `store` and `units`. A
       Petal that glob-imports `petal::*` beside another glob that exports
       one of these names gets an ambiguity error where it uses the name.
-  - `FakeHost` is behind a new `testing` feature, enabled under
-    `[dev-dependencies]`, and the SDK refuses to build for `wasm32` with it
-    on. The fixtures `petal::testing` already had compile without it, as
-    before.
-  - To do in a later, breaking release: move the rest of `petal::testing`
-    behind the feature, and take only the account in `sign_request` and
-    `batch_request`.
+      No first-party Petal does.
   - For a type that adopts `petal::host::Host`: every `Host` is a `VfsRead`,
     so remove the type's own `VfsRead` implementation if it has one.
 

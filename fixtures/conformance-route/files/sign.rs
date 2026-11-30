@@ -1,4 +1,5 @@
 fn sign(ctx: &petal::Ctx, body: &[u8]) -> Result<petal::DispatchResponse, petal::DispatchResponse> {
+    let account = petal::wallet_account(ctx)?;
     let claim = petal::ClaimOrigin::from_ctx(ctx)?.claim(
         "conformance.sign",
         petal::CryptoSuite::Secp256k1Sha256Recoverable,
@@ -9,7 +10,7 @@ fn sign(ctx: &petal::Ctx, body: &[u8]) -> Result<petal::DispatchResponse, petal:
         &petal::ClaimEffects::moves_nothing(),
         petal::ClaimNonce::Derived,
     )?;
-    let request = claim.sign_request("fixture", petal::SignSelector::Exact)?;
+    let request = claim.sign_request(&account, petal::SignSelector::Exact)?;
     petal::sdk::sign_payload(&request).map_err(petal::host_error)?;
     Ok(petal::DispatchResponse::Write)
 }
