@@ -132,6 +132,7 @@ jobs:
           cat > .cargo/config.toml <<EOF
           [patch."https://github.com/bloom-directory/petal"]
           bloom-petal-sdk = { path = "$GITHUB_WORKSPACE/petal/crates/petal-sdk" }
+          bloom-petal-contract = { path = "$GITHUB_WORKSPACE/petal" }
           EOF
           # The pinned Petal locks an earlier SDK version, and Cargo leaves a
           # patch unused when its version differs from the locked one. Move the
