@@ -102,7 +102,8 @@
     - All of `petal::testing`, including `RouteCtx`, `MapVfs`,
       `wallet_account` and `PACKAGE_HASH`, needs the `testing` feature. A
       Petal whose tests use it adds the SDK under `[dev-dependencies]` with
-      `features = ["testing"]`. Polymarket and Pendle use it today.
+      `features = ["testing"]`. Polymarket and Pendle use it today, as do
+      the branches moving NEAR Intents and Enso to this SDK.
     - The root gains `backend`, `denied`, `invalid`, `not_found`,
       `host_error`, `validate_record_id`, `host`, `store` and `units`. A
       Petal that glob-imports `petal::*` beside another glob that exports

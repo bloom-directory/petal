@@ -39,9 +39,9 @@ pub mod units;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-// The `testing` feature adds an in-memory host to `petal::testing`. A
-// component that carried it would ship test scaffolding to every user, so
-// the feature belongs in a Petal's `[dev-dependencies]` only.
+// The `testing` feature adds `petal::testing`: `FakeHost` and the test
+// fixtures. A component that carried it would ship test scaffolding to every
+// user, so the feature belongs in a Petal's `[dev-dependencies]` only.
 #[cfg(all(feature = "testing", target_arch = "wasm32", not(test)))]
 compile_error!(
     "bloom-petal-sdk's `testing` feature is for host-side tests: enable it under [dev-dependencies], not [dependencies]"

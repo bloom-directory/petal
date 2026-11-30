@@ -18,6 +18,7 @@ petal = { workspace = true }
 serde_json = "1"
 
 [dev-dependencies]
-# `petal::testing::FakeHost` is for tests only. Enabled under [dependencies]
-# it would compile into every component, and the SDK refuses to build that.
+# `petal::testing`, `FakeHost` included, is for tests only. Enabled under
+# [dependencies] it would compile into every component, and the SDK refuses
+# to build that.
 petal = { workspace = true, features = ["testing"] }
