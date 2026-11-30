@@ -99,7 +99,8 @@ pub fn eip712_action(
         );
     }
     let payload = SigningPayload::keccak256(preimage)?;
-    let review = ReviewArtifact::new("bloom.message.review", 1, serde_json::to_vec(&serde_json::json!({"schema":"bloom.message.review.v1", "kind":"eip712", "typed_data":typed_data})).map_err(|e| invalid(e.to_string()))?)?;
+    let envelope = crate::review::MessageReview::eip712(typed_data.clone()).map_err(invalid)?;
+    let review = ReviewArtifact::new("bloom.message.review", 1, envelope.into_bytes())?;
     PreparedAction::new(class, payload, review)
 }
 /// Declare a canonical raw-unit ERC-20 debit.
