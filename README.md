@@ -160,19 +160,24 @@ Petal.
 - **Route errors.** `petal::not_found`, `denied`, `invalid` and `backend`
   build the `-1` to `-4` responses. `petal::host_error(&err)` turns a failed
   host call into one: the code follows Bloom's status, and the message is
-  `sdk::describe_error`, which keeps Bloom's reason when the
-  `host-error-detail` feature is on. Call it straight after the failing
-  call. The status comes from the SDK's reading of Bloom's whole
-  message, so a backend failure that says `not found` or `invalid`, such as
-  an RPC node's `header not found`, gets `-1` or `-3`; map chain-read errors
-  yourself where that would mislead.
+  `sdk::describe_error`'s. With the `host-error-detail` feature it keeps
+  the reason after Bloom's `not found:`, `denied:` or `invalid:` label;
+  without it, only the status. A message that names no status, such as
+  `backend: store put: disk full`, is kept whole either way. Call it
+  straight after the failing call. The status comes from the SDK's reading
+  of Bloom's whole message, so a backend failure that says `not found` or
+  `invalid`, such as an RPC node's `header not found`, gets `-1` or `-3`
+  and keeps only that status; map chain-read errors yourself where that
+  would mislead.
 - **Store.** `sdk::store_get_opt` reads a key and returns `None` when it is
   missing. `sdk::store_get_secret` reads what `store_put(key, value, true)`
   wrote; `store_get` finds a secret only under `creds/`.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and `list_names(prefix, suffix)` lists
-  the records directly under a prefix. The JSON helpers refuse a key under
-  `creds/`: decode a secret yourself, so its bytes stay out of the error.
+  the records directly under a prefix. A key under `creds/` is a secret
+  record, as for `store_get`. A record that does not decode is a `-4` that
+  names the key and the line and column, never serde's text, which can
+  quote a stored value.
 - **`sdk::eth_call(chain, to, data)`** calls a contract at the latest block,
   with `to` and `data` only, and returns the bytes the contract returned.
 - **`petal::units::parse_units` and `format_units`** convert between an
@@ -220,16 +225,17 @@ assert_eq!(host.calls(), ["store_get_opt drafts/alice/0/7.json"]);
 A scripted failure is the message Bloom would send, such as
 `host.reply_sign(Err("denied: USER_REJECTED: the owner declined"))`, so the
 code under test sees the status it would see in production, and with the
-`host-error-detail` feature the reason.
+`host-error-detail` feature the reason after the label.
 `host.fail_next("store_put", "backend: store put: disk full")` fails the next
 call of that method. Name the call that reaches Bloom: `store_get_opt` for a
 `store_get`, `chain_read` for an `eth_call`. A Petal that keeps a test host of
 its own builds the same errors with `petal::testing::bloom_error(message)`.
 
-The store follows Bloom's key rules. `FakeHost` does not check Bloom's
-policy, such as what the manifest allows and which chain methods Bloom
-serves, or the filesystem under Bloom's store. Its documentation lists what
-it leaves out.
+The store follows Bloom's key rules, and like Bloom's it cannot keep a key
+under another key. `FakeHost` does not check Bloom's policy, such as what
+the manifest allows and which chain methods Bloom serves, or all of the
+filesystem's behaviour under Bloom's store. Its documentation lists what it
+leaves out.
 
 In a function that returns `Result<_, String>`, `?` on a host call works:
 the error converts to `sdk::describe_error`'s text.

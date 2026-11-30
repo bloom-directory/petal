@@ -4,16 +4,17 @@
 //! `get_json_with(&mut host, key, …)` takes the [`Host`] the caller already
 //! holds, so the code around it runs in a test.
 //!
-//! These read and write the state namespace. There is no JSON helper for
-//! secrets on purpose: a decode error quotes what it could not parse. So the
-//! JSON helpers refuse a key under `creds/`, which the SDK keeps in the
-//! secret namespace. Read a secret with [`crate::sdk::store_get_secret`] and
-//! decode it yourself, keeping serde's text out of the error: it can quote
-//! the value.
-//! [`list_names`] returns key names only, so it does list under `creds/`.
+//! A key under `creds/` is in the secret namespace, as for
+//! [`crate::sdk::store_get`] and [`crate::sdk::store_put`]; every other key
+//! is state.
+//!
+//! A record that cannot be decoded or encoded is a `-4` that names the key
+//! and, for a decode, where the JSON failed. It never carries serde's own
+//! text, which can quote the record's values, so no stored value, secret or
+//! not, reaches the error.
 
 use crate::host::{BloomHost, Host};
-use crate::{DispatchResponse, backend, host_error, is_safe_segment, sdk};
+use crate::{DispatchResponse, backend, host_error, is_safe_segment};
 
 /// The most key bytes [`list_names`] accepts from one listing.
 pub const LIST_MAX_BYTES: usize = 256 * 1024;
@@ -21,8 +22,8 @@ pub const LIST_MAX_BYTES: usize = 256 * 1024;
 /// Read and decode the record at `key`. A missing key is `Ok(None)`.
 ///
 /// Errors: [`host_error`] for a failed read, including `-4` for a value over
-/// `max_bytes`; `-4` when the stored bytes are not a `T`, or when `key` is
-/// under `creds/`.
+/// `max_bytes`; `-4` when the stored bytes are not a `T`, naming the line
+/// and column where decoding stopped but none of the record's values.
 pub fn get_json<T: serde::de::DeserializeOwned>(
     key: &str,
     max_bytes: usize,
@@ -36,13 +37,15 @@ pub fn get_json_with<H: Host, T: serde::de::DeserializeOwned>(
     key: &str,
     max_bytes: usize,
 ) -> Result<Option<T>, DispatchResponse> {
-    not_secret(key)?;
     let Some(bytes) = host.store_get_opt(key, max_bytes).map_err(host_error)? else {
         return Ok(None);
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|err| backend(format!("stored record {key} is unreadable: {err}")))
+    serde_json::from_slice(&bytes).map(Some).map_err(|err| {
+        backend(format!(
+            "stored record {key} is unreadable: {}",
+            decode_failure(&err)
+        ))
+    })
 }
 
 /// Encode `value` and store it at `key`, replacing what was there.
@@ -59,7 +62,6 @@ pub fn put_json_with<H: Host, T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
 ) -> Result<(), DispatchResponse> {
-    not_secret(key)?;
     let bytes = encode(key, value)?;
     host.store_put(key, &bytes, false).map_err(host_error)
 }
@@ -83,7 +85,6 @@ pub fn put_json_new_with<H: Host, T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
 ) -> Result<(), DispatchResponse> {
-    not_secret(key)?;
     let bytes = encode(key, value)?;
     host.store_put_new(key, &bytes, false).map_err(host_error)
 }
@@ -132,19 +133,23 @@ pub fn list_names_with<H: Host>(
     Ok(names)
 }
 
-/// Refuse a key the SDK keeps in the secret namespace, before the host is
-/// asked for it.
-fn not_secret(key: &str) -> Result<(), DispatchResponse> {
-    if sdk::is_secret_key(key, false) {
-        return Err(backend(format!(
-            "store key {key} holds a secret: petal::store's JSON helpers do not read or write secrets"
-        )));
-    }
-    Ok(())
+/// Why a record did not decode, without serde's text: that quotes the
+/// values it could not use, such as `invalid type: string "…"`.
+fn decode_failure(err: &serde_json::Error) -> String {
+    let kind = match err.classify() {
+        serde_json::error::Category::Syntax => "not valid JSON",
+        serde_json::error::Category::Eof => "JSON that ends early",
+        serde_json::error::Category::Data => "JSON of another shape",
+        serde_json::error::Category::Io => "a read error",
+    };
+    format!("{kind} at line {} column {}", err.line(), err.column())
 }
 
+/// Encode `value`. A failure says only that it failed: serde's text, or a
+/// `Serialize` implementation's own error, can quote the value.
 fn encode<T: serde::Serialize + ?Sized>(key: &str, value: &T) -> Result<Vec<u8>, DispatchResponse> {
-    serde_json::to_vec(value).map_err(|err| backend(format!("encode record {key}: {err}")))
+    serde_json::to_vec(value)
+        .map_err(|_| backend(format!("record {key} cannot be encoded as JSON")))
 }
 
 #[cfg(test)]
@@ -206,12 +211,23 @@ mod tests {
     fn a_record_that_cannot_be_read_is_a_backend_error() {
         let mut host = FakeHost::new();
         host.with_state("drafts/7.json", br#"{"amount":5}"#);
-        let (code, message) =
-            error(get_json_with::<_, Draft>(&mut host, "drafts/7.json", 1024).unwrap_err());
-        assert_eq!(code, -4);
-        assert!(
-            message.starts_with("stored record drafts/7.json is unreadable: "),
-            "{message}"
+        assert_eq!(
+            error(get_json_with::<_, Draft>(&mut host, "drafts/7.json", 1024).unwrap_err()),
+            (
+                -4,
+                "stored record drafts/7.json is unreadable: JSON of another shape at line 1 column 11"
+                    .into()
+            )
+        );
+        host.with_state("drafts/8.json", br#"{"amount":"5""#)
+            .with_state("drafts/9.json", b"amount");
+        assert_eq!(
+            error(get_json_with::<_, Draft>(&mut host, "drafts/8.json", 1024).unwrap_err()).1,
+            "stored record drafts/8.json is unreadable: JSON that ends early at line 1 column 13"
+        );
+        assert_eq!(
+            error(get_json_with::<_, Draft>(&mut host, "drafts/9.json", 1024).unwrap_err()).1,
+            "stored record drafts/9.json is unreadable: not valid JSON at line 1 column 1"
         );
         // Over the limit is not "missing".
         let (code, message) =
@@ -265,10 +281,10 @@ mod tests {
     fn a_value_that_cannot_be_encoded_is_a_backend_error() {
         let mut host = FakeHost::new();
         let unencodable = std::collections::BTreeMap::from([((1, 2), 3)]);
-        let (code, message) =
-            error(put_json_with(&mut host, "a/b.json", &unencodable).unwrap_err());
-        assert_eq!(code, -4);
-        assert!(message.starts_with("encode record a/b.json: "), "{message}");
+        assert_eq!(
+            error(put_json_with(&mut host, "a/b.json", &unencodable).unwrap_err()),
+            (-4, "record a/b.json cannot be encoded as JSON".into())
+        );
         assert!(host.calls().is_empty());
     }
 
@@ -319,30 +335,59 @@ mod tests {
     }
 
     #[test]
-    fn the_json_helpers_refuse_a_secret_key_before_the_host_is_asked() {
+    fn no_error_quotes_a_stored_value() {
+        let stored = br#""sk_live_9f8e7d""#;
+        // serde's own text quotes the value it could not use.
+        let serde_text = serde_json::from_slice::<Draft>(stored)
+            .unwrap_err()
+            .to_string();
+        assert!(serde_text.contains("sk_live_9f8e7d"), "{serde_text}");
+
         let mut host = FakeHost::new();
-        host.with_state("creds/alice/api.json", br#""sk_live_9f8e7d""#);
-        let refused = |response: DispatchResponse| {
-            let (code, message) = error(response);
-            assert_eq!(code, -4);
-            assert!(
-                message.starts_with("store key creds") && message.contains(" holds a secret"),
-                "{message}"
+        for key in ["creds/alice/api.json", "drafts/alice/7.json"] {
+            host.with_state(key, stored);
+            assert_eq!(
+                error(get_json_with::<_, Draft>(&mut host, key, 1024).unwrap_err()),
+                (
+                    -4,
+                    format!(
+                        "stored record {key} is unreadable: JSON of another shape at line 1 column 16"
+                    )
+                )
             );
+        }
+
+        struct Refuses;
+        impl serde::Serialize for Refuses {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("cannot encode sk_live_9f8e7d"))
+            }
+        }
+        for key in ["creds/alice/new.json", "drafts/alice/8.json"] {
+            let (code, message) = error(put_json_with(&mut host, key, &Refuses).unwrap_err());
+            assert_eq!(code, -4);
             assert!(!message.contains("sk_live"), "{message}");
-        };
-        refused(get_json_with::<_, Draft>(&mut host, "creds/alice/api.json", 1024).unwrap_err());
-        refused(put_json_with(&mut host, "creds/alice/api.json", &draft()).unwrap_err());
-        refused(put_json_new_with(&mut host, "creds/alice/new.json", &draft()).unwrap_err());
-        refused(get_json_with::<_, Draft>(&mut host, "creds", 1024).unwrap_err());
-        assert!(host.calls().is_empty());
-        assert_eq!(
-            host.secret("creds/alice/api.json"),
-            Some(&br#""sk_live_9f8e7d""#[..])
-        );
-        assert_eq!(host.secret("creds/alice/new.json"), None);
+            let (_, message) = error(put_json_new_with(&mut host, key, &Refuses).unwrap_err());
+            assert!(!message.contains("sk_live"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_record_under_creds_is_kept_in_the_secret_namespace() {
+        let mut host = FakeHost::new();
+        put_json_with(&mut host, "creds/alice/api.json", &draft()).unwrap();
+        put_json_new_with(&mut host, "creds/alice/new.json", &draft()).unwrap();
+        for key in ["creds/alice/api.json", "creds/alice/new.json"] {
+            assert_eq!(host.secret(key), Some(&br#"{"amount":"5"}"#[..]));
+            assert_eq!(
+                get_json_with::<_, Draft>(&mut host, key, 1024).unwrap(),
+                Some(draft())
+            );
+        }
         // A key that only starts with the same letters is state.
         put_json_with(&mut host, "credsx/7.json", &draft()).unwrap();
+        assert!(host.state("credsx/7.json").is_some());
+        assert_eq!(host.secret("credsx/7.json"), None);
     }
 
     #[test]

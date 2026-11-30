@@ -93,13 +93,16 @@ const HOST_CALLS: &[&str] = &[
 ///   `store_list`.
 /// - Bloom keeps each key as a file, so a key cannot sit under another key
 ///   or hold one. A write, read or delete that tries fails with Bloom's
-///   `backend: store …` message, or `store_put_new` with `denied: store key
-///   already exists`. The text after `backend: store <call>:` is the
-///   operating system's, as Linux words it: macOS refuses a delete of a
-///   directory with `Operation not permitted (os error 1)` instead.
+///   `backend: store …` message, except a `store_put_new` of a key that
+///   holds others, which is `denied: store key already exists`. The text
+///   after Bloom's `backend: store <step>:`, where the step is such as
+///   `mkdir` or `put`, is the operating system's, as Linux words it: macOS
+///   refuses a delete of a directory with `Operation not permitted (os
+///   error 1)` instead.
 ///
-/// It does not check Bloom's policy or the filesystem under Bloom's store,
-/// so a test passes here for a call Bloom refuses on these grounds:
+/// It does not check Bloom's policy or all of the filesystem's behaviour
+/// under Bloom's store, so a test can pass here for a call Bloom refuses or
+/// answers differently:
 ///
 /// - What the Petal's manifest declares: its capabilities, store namespaces
 ///   and which of them hold secrets, network rules and signing intents.
@@ -117,10 +120,14 @@ const HOST_CALLS: &[&str] = &[
 ///   shares across accounts. `FakeHost` is one store.
 /// - Bloom's size caps, such as 1 MiB of random bytes and 8 MiB of HTTP
 ///   response.
-/// - The filesystem's own behaviour: a path segment over 250 bytes, keys
-///   that differ only in case on a case-insensitive volume, and a directory
-///   Bloom leaves behind after its last key is deleted, which then cannot
-///   become a key.
+/// - The filesystem's own behaviour: a path segment over 250 bytes; keys
+///   that are one file on macOS's volumes because they differ only in case
+///   or in Unicode normalization, such as `é` as one character or as `e`
+///   and an accent; and a directory Bloom leaves behind after its last key
+///   is deleted, which then cannot become a key.
+/// - Bloom's temporary files. Bloom writes a key `<dir>/<name>` through
+///   `<dir>/.<name>.tmp`, so writing `<name>` replaces and removes a record
+///   stored at that dot-named key, and fails if keys are stored under it.
 ///
 /// The methods [`Host`] builds from others are logged, scripted and failed
 /// under the call that reaches Bloom: `store_get` as `store_get_opt`,
@@ -773,14 +780,17 @@ impl Host for FakeHost {
 
     /// The first call returns `len` bytes of `0x01`, the second of `0x02`,
     /// and so on, so two ids drawn in one test differ and a test can name
-    /// them.
+    /// them. A 256th call panics rather than repeat the first's bytes.
     fn random_bytes(&mut self, len: usize) -> Result<Vec<u8>, SdkError> {
         if u32::try_from(len).is_err() {
             sdk::clear_host_reason();
             return Err(SdkError::Host(HostStatus::Invalid));
         }
         self.call("random_bytes", &len.to_string())?;
-        self.random_calls = self.random_calls.wrapping_add(1);
+        self.random_calls = self
+            .random_calls
+            .checked_add(1)
+            .expect("FakeHost: random_bytes has no new bytes after 255 calls");
         Ok(vec![self.random_calls; len])
     }
 
@@ -1613,5 +1623,15 @@ mod tests {
         assert_eq!(host.runtime_setting("missing").unwrap(), None);
         assert_eq!(host.random_bytes(3).unwrap(), [1, 1, 1]);
         assert_eq!(host.random_bytes(2).unwrap(), [2, 2]);
+    }
+
+    #[test]
+    #[should_panic(expected = "random_bytes has no new bytes after 255 calls")]
+    fn random_bytes_never_repeats() {
+        let mut host = FakeHost::new();
+        for call in 1..=255u8 {
+            assert_eq!(host.random_bytes(1).unwrap(), [call]);
+        }
+        let _ = host.random_bytes(1);
     }
 }

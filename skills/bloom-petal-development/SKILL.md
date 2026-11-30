@@ -265,15 +265,18 @@ copy it from another Petal:
 
 - Route errors: `petal::not_found`, `denied`, `invalid` and `backend`. For a
   failed host call, `petal::host_error(&err)` picks the code from Bloom's
-  status and, with `host-error-detail`, keeps its reason. Call it straight
-  after the failing call. A
-  backend failure whose text says `not found` or `invalid` is classified as
-  that status, so map chain-read errors yourself.
+  status and, with `host-error-detail`, keeps the reason after Bloom's
+  `not found:`, `denied:` or `invalid:` label. A message that names no
+  status is kept whole. Call it straight after the failing call. A backend
+  failure whose text says `not found` or `invalid` is classified as that
+  status and keeps only the status, so map chain-read errors yourself.
 - Store: `sdk::store_get_opt` for a key that may be missing,
   `sdk::store_get_secret` for a value written with `secret = true`, and
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
-  records. The JSON helpers refuse a key under `creds/`; decode a secret
-  yourself and keep serde's text, which can quote it, out of the error.
+  records, secret ones under `creds/` included. Their errors never quote a
+  stored value. Where you decode stored bytes yourself, do the same: report
+  the key and serde's line and column, not serde's text, which can quote
+  the value.
 - Chain: `sdk::eth_call(chain, to, data)`.
 - Amounts: `petal::units::{parse_units, format_units}`, on decimal strings.
 - Ids: `petal::validate_record_id` before an id reaches a store key or path.

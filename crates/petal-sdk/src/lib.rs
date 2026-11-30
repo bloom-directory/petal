@@ -328,8 +328,12 @@ impl core::error::Error for SdkError {}
 
 /// Lets `?` pass a failed host call out of a function that returns
 /// `Result<_, String>`. The text is [`sdk::describe_error`], read when the
-/// conversion runs, so under the `host-error-detail` feature it keeps
-/// Bloom's reason as long as `?` follows the failing call directly.
+/// conversion runs. Under the `host-error-detail` feature it keeps the
+/// reason after Bloom's `not found:`, `denied:` or `invalid:` label, as long
+/// as `?` follows the failing call directly. A message from Bloom that
+/// names no status, such as `backend: store put: disk full`, is kept whole
+/// with or without the feature. One that says `not found`, `denied`,
+/// `permission` or `invalid` anywhere else keeps only that status.
 impl From<SdkError> for String {
     fn from(err: SdkError) -> Self {
         sdk::describe_error(&err)
@@ -828,6 +832,7 @@ pub mod sdk {
 
     /// Whether a write or an unqualified read of `key` uses the secret
     /// namespace.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn is_secret_key(key: &str, secret: bool) -> bool {
         namespace_for_key(key, secret) == SECRET_NS
     }

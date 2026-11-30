@@ -63,8 +63,10 @@
     `sdk::store_get_secret` reads the secret namespace, which `store_get`
     reads only under `creds/`. `petal::store::get_json`, `put_json`,
     `put_json_new` and `list_names(prefix, suffix)` read, write and list JSON
-    records and return route errors. The JSON helpers refuse a key under
-    `creds/`, so a secret is never quoted in a decode error.
+    records and return route errors, in the secret namespace for a key
+    under `creds/`. A record that does not decode or encode is an error
+    that names the key and, for a decode, the line and column, never
+    serde's text, so no stored value is quoted in an error.
   - `petal::host::Host` has one method per `petal::sdk` host call, and
     `petal::host::BloomHost` calls Bloom. They are in a module, not at the
     root, so a Petal that re-exports `petal::*` beside a `Host` of its own
@@ -90,12 +92,17 @@
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
     Bloom resolved, `claim.sign_request(&account, …)`. A wallet id string is
     still accepted.
-  - A Petal that moves to this SDK builds as before, with one exception:
-    `sign_request` and `batch_request` now take the account or a shared
-    reference to an `AsRef<str>` type, such as `&str` or `&String`. Other
-    shapes that compiled before no longer do, such as `wallet.as_ref()`,
-    `&mut String` and `&Rc<String>`. No first-party Petal uses them.
-    `FakeHost` is behind a new `testing` feature, enabled under
+  - A Petal that moves to this SDK builds as before, with two exceptions.
+    No first-party Petal meets either:
+    - `sign_request` and `batch_request` now take the account or a shared
+      reference to an `AsRef<str>` type, such as `&str` or `&String`. Other
+      shapes that compiled before no longer do, such as `wallet.as_ref()`,
+      `&mut String` and `&Rc<String>`.
+    - The root gains `backend`, `denied`, `invalid`, `not_found`,
+      `host_error`, `validate_record_id`, `host`, `store` and `units`. A
+      Petal that glob-imports `petal::*` beside another glob that exports
+      one of these names gets an ambiguity error where it uses the name.
+  - `FakeHost` is behind a new `testing` feature, enabled under
     `[dev-dependencies]`, and the SDK refuses to build for `wasm32` with it
     on. The fixtures `petal::testing` already had compile without it, as
     before.
