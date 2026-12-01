@@ -175,8 +175,9 @@ Petal.
   `creds/`: `store_del` and `store_list` reach the secret namespace only
   there, so a secret under another key cannot be deleted or listed.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
-  JSON record and return route errors, and `list_names(prefix, suffix)` lists
-  the records directly under a prefix. A key under `creds/` is a secret
+  JSON record and return route errors, and
+  `list_names(prefix, suffix, max_bytes)` lists the records directly under
+  a prefix, up to the caller's limit. A key under `creds/` is a secret
   record, as for `store_get`. A record that does not decode is a `-4` that
   names the key and the line and column, never serde's text, which can
   quote a stored value.
@@ -203,15 +204,17 @@ code against it. A route file passes `petal::host::BloomHost`:
 ```rust
 pub fn read_draft(
     host: &mut impl petal::host::Host,
-    account: &petal::WalletAccount,
     id: &str,
 ) -> Result<Draft, petal::DispatchResponse> {
     let id = petal::validate_record_id(id).map_err(petal::invalid)?;
-    let key = format!("drafts/{}/{}/{id}.json", account.wallet(), account.number());
-    petal::store::get_json_with(host, &key, 64 * 1024)?
+    petal::store::get_json_with(host, &format!("drafts/{id}.json"), 64 * 1024)?
         .ok_or_else(|| petal::not_found(format!("no draft {id}")))
 }
 ```
+
+A route under `[wallet]/[index]` calls it. Bloom gives such a route a store
+of its own for that account, so the key names neither the wallet nor the
+account.
 
 A test passes `petal::testing::FakeHost`. It keeps the store, the secret
 store and the VFS in memory, answers HTTP, chain reads, signing and the
@@ -219,10 +222,9 @@ outbox with replies the test scripts, and logs every call:
 
 ```rust
 let mut host = petal::testing::FakeHost::new();
-host.with_state("drafts/alice/0/7.json", br#"{"amount":"5"}"#);
-let account = petal::testing::wallet_account("alice", 0);
-assert_eq!(read_draft(&mut host, &account, "7").unwrap().amount, "5");
-assert_eq!(host.calls(), ["store_get_opt drafts/alice/0/7.json"]);
+host.with_state("drafts/7.json", br#"{"amount":"5"}"#);
+assert_eq!(read_draft(&mut host, "7").unwrap().amount, "5");
+assert_eq!(host.calls(), ["store_get_opt drafts/7.json"]);
 ```
 
 A scripted failure is the message Bloom would send, such as

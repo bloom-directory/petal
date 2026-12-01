@@ -62,9 +62,9 @@
   - `sdk::store_get_opt` returns `None` for a missing key, and
     `sdk::store_get_secret` reads the secret namespace, which `store_get`
     reads only under `creds/`. `petal::store::get_json`, `put_json`,
-    `put_json_new` and `list_names(prefix, suffix)` read, write and list JSON
-    records and return route errors, in the secret namespace for a key
-    under `creds/`. A record that does not decode or encode is an error
+    `put_json_new` and `list_names(prefix, suffix, max_bytes)` read, write
+    and list JSON records and return route errors, in the secret namespace
+    for a key under `creds/`. A record that does not decode or encode is an error
     that names the key and, for a decode, the line and column, never
     serde's text, so no stored value is quoted in an error.
   - `petal::host::Host` has one method per `petal::sdk` host call, and

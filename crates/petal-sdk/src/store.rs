@@ -16,9 +16,6 @@
 use crate::host::{BloomHost, Host};
 use crate::{DispatchResponse, backend, host_error, is_safe_segment};
 
-/// The most key bytes [`list_names`] accepts from one listing.
-pub const LIST_MAX_BYTES: usize = 256 * 1024;
-
 /// Read and decode the record at `key`. A missing key is `Ok(None)`.
 ///
 /// Errors: [`host_error`] for a failed read, including `-4` for a value over
@@ -92,20 +89,28 @@ pub fn put_json_new_with<H: Host, T: serde::Serialize + ?Sized>(
 /// The names of the records directly under `prefix`, with `suffix` removed,
 /// sorted.
 ///
-/// `list_names("drafts/alice/", ".json")` turns the key
-/// `drafts/alice/7.json` into `7`. It leaves out keys that do not end in
-/// `suffix`, keys in a deeper directory such as `drafts/alice/7/plan.json`,
-/// and any name that is not a safe path segment, so every name can be listed
-/// as a directory entry. Pass `""` to keep whole names.
+/// `list_names("drafts/", ".json", max_bytes)` turns the key `drafts/7.json`
+/// into `7`. It leaves out keys that do not end in `suffix`, keys in a
+/// deeper directory such as `drafts/7/plan.json`, and any name that is not a
+/// safe path segment, so every name can be listed as a directory entry. Pass
+/// `""` to keep whole names.
 ///
-/// `prefix` must be empty or end in `/`: without the `/`, `drafts/alice`
-/// would also match `drafts/alice2/…`. A prefix under `creds/` lists the
-/// secret namespace, as [`crate::sdk::store_list`] does.
+/// `prefix` must be empty or end in `/`: without the `/`, `drafts` would
+/// also match `drafts2/…`. A prefix under `creds/` lists the secret
+/// namespace, as [`crate::sdk::store_list`] does.
+///
+/// `max_bytes` bounds the listing: the bytes of every key under `prefix`,
+/// before `suffix` and deeper keys are filtered out. A larger listing is a
+/// `-4` that says how many bytes it needs.
 ///
 /// Do not list wallets or accounts this way. Bloom lists a `[wallet]`
 /// directory from its own projection; use `account_listing!()`.
-pub fn list_names(prefix: &str, suffix: &str) -> Result<Vec<String>, DispatchResponse> {
-    list_names_with(&mut BloomHost, prefix, suffix)
+pub fn list_names(
+    prefix: &str,
+    suffix: &str,
+    max_bytes: usize,
+) -> Result<Vec<String>, DispatchResponse> {
+    list_names_with(&mut BloomHost, prefix, suffix, max_bytes)
 }
 
 /// [`list_names`] against the caller's host.
@@ -113,15 +118,14 @@ pub fn list_names_with<H: Host>(
     host: &mut H,
     prefix: &str,
     suffix: &str,
+    max_bytes: usize,
 ) -> Result<Vec<String>, DispatchResponse> {
     if !(prefix.is_empty() || prefix.ends_with('/')) {
         return Err(backend(format!(
             "list_names prefix {prefix:?} must end in '/'"
         )));
     }
-    let keys = host
-        .store_list(prefix, LIST_MAX_BYTES)
-        .map_err(host_error)?;
+    let keys = host.store_list(prefix, max_bytes).map_err(host_error)?;
     let mut names: Vec<String> = keys
         .iter()
         .filter_map(|key| key.strip_prefix(prefix)?.strip_suffix(suffix))
@@ -257,7 +261,7 @@ mod tests {
             (-4, "backend: store put: disk full".into())
         );
         assert_eq!(
-            error(list_names_with(&mut host, "drafts/", ".json").unwrap_err()).0,
+            error(list_names_with(&mut host, "drafts/", ".json", 1024).unwrap_err()).0,
             -3
         );
     }
@@ -304,19 +308,29 @@ mod tests {
             host.with_state(key, b"{}");
         }
         assert_eq!(
-            list_names_with(&mut host, "drafts/alice/", ".json").unwrap(),
+            list_names_with(&mut host, "drafts/alice/", ".json", 1024).unwrap(),
             ["12", "7"]
         );
         // With no suffix a name is the whole last segment. Bloom's store
         // leaves dot-named keys out of a listing.
         assert_eq!(
-            list_names_with(&mut host, "drafts/alice/", "").unwrap(),
+            list_names_with(&mut host, "drafts/alice/", "", 1024).unwrap(),
             ["12.json", "7.json", "notes.txt"]
         );
         assert!(
-            list_names_with(&mut host, "drafts/carol/", ".json")
+            list_names_with(&mut host, "drafts/carol/", ".json", 1024)
                 .unwrap()
                 .is_empty()
+        );
+        // The limit is the caller's, and it counts every key under the
+        // prefix: here the four that are not dot-named, 85 bytes.
+        assert_eq!(
+            list_names_with(&mut host, "drafts/alice/", ".json", 85).unwrap(),
+            ["12", "7"]
+        );
+        assert_eq!(
+            error(list_names_with(&mut host, "drafts/alice/", ".json", 84).unwrap_err()),
+            (-4, "buffer too small: needs 85 bytes".into())
         );
     }
 
@@ -327,11 +341,14 @@ mod tests {
             .with_state("top.json", b"{}");
         // Without the slash this would also match `drafts/alice2/…`.
         let (code, message) =
-            error(list_names_with(&mut host, "drafts/alice", ".json").unwrap_err());
+            error(list_names_with(&mut host, "drafts/alice", ".json", 1024).unwrap_err());
         assert_eq!(code, -4);
         assert!(message.contains("must end in '/'"), "{message}");
         assert!(host.calls().is_empty());
-        assert_eq!(list_names_with(&mut host, "", ".json").unwrap(), ["top"]);
+        assert_eq!(
+            list_names_with(&mut host, "", ".json", 1024).unwrap(),
+            ["top"]
+        );
     }
 
     #[test]
@@ -397,7 +414,7 @@ mod tests {
             .unwrap();
         host.with_state("keys/alice/other.txt", b"x");
         assert_eq!(
-            list_names_with(&mut host, "creds/keys/alice/", ".txt").unwrap(),
+            list_names_with(&mut host, "creds/keys/alice/", ".txt", 1024).unwrap(),
             ["treasury"]
         );
     }
