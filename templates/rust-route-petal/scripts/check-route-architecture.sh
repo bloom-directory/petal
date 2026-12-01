@@ -50,7 +50,7 @@ if search_lines 'petal[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:
 fi
 
 # Route files must not touch the secret namespace; only shared write paths may.
-if search_files 'secret_key|load_secret_bytes|load_secret_json|"secrets"' route/files >/dev/null; then
+if search_files 'store_get_secret|secret_key|load_secret_bytes|load_secret_json|"secrets"' route/files >/dev/null; then
   echo "route architecture check: route files must not reference secret-namespace accessors" >&2
   failed=1
 fi

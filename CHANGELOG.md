@@ -64,9 +64,11 @@
     reads only under `creds/`. `petal::store::get_json`, `put_json`,
     `put_json_new` and `list_names(prefix, suffix, max_bytes)` read, write
     and list JSON records and return route errors, in the secret namespace
-    for a key under `creds/`. A record that does not decode or encode is an error
-    that names the key and, for a decode, the line and column, never
-    serde's text, so no stored value is quoted in an error.
+    for a key under `creds/`. A record that does not decode or encode is an
+    error that names the key and, for a decode, the line and column, never
+    serde's text, so no stored value is quoted in an error. A listing over
+    `list_names`' `max_bytes`, which counts every key under the prefix at
+    any depth, is a `-4`; nothing is cut short.
   - `petal::host::Host` has one method per `petal::sdk` host call, and
     `petal::host::BloomHost` calls Bloom. They are in a module, not at the
     root, so a Petal that re-exports `petal::*` beside a `Host` of its own
@@ -88,6 +90,10 @@
     a path. It refuses an id that starts with `.`, which Bloom's store would
     leave out of its listings.
   - The scaffold's tests run against `FakeHost`.
+  - The scaffold's `scripts/check-route-architecture.sh` refuses a route
+    file that calls `store_get_secret`, as it refuses the other
+    secret-namespace accessors. A Petal keeps its own copy of the script, so
+    add `store_get_secret` to that check's pattern there too.
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
     Bloom resolved, `claim.sign_request(&account, …)`, so a claim cannot
     name another wallet by a mistyped string.

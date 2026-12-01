@@ -268,8 +268,10 @@ copy it from another Petal:
   status and, with `host-error-detail`, keeps the reason after Bloom's
   `not found:`, `denied:` or `invalid:` label. A message that names no
   status is kept whole. Call it straight after the failing call. A backend
-  failure whose text says `not found` or `invalid` is classified as that
-  status and keeps only the status, so map chain-read errors yourself.
+  failure whose text says `not found`, `denied`, `permission` or `invalid`
+  is classified as that status and keeps only the status: a disk fault
+  saying `Permission denied` becomes `-2`. Map such errors yourself where
+  that would mislead, as on a chain read.
 - Store: `store_get_opt` for a key that may be missing, `store_get_secret`
   for a value written with `secret = true`, and
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
@@ -480,8 +482,10 @@ should omit the host signing capability and the signing function must live
 behind a typed helper that cannot return key bytes to its caller. Treat the
 boundary between the secret namespace and the readable VFS as a hard wall and
 add tests that confirm public routes and packaged artifacts contain no secret
-value. Read a secret with `petal::sdk::store_get_secret`; `store_get` reads
-the secret namespace only for keys under `creds/`.
+value. Read a secret with `petal::sdk::store_get_secret`, in the route crate's
+shared code and never in a route file; the scaffold's
+`scripts/check-route-architecture.sh` refuses it there. `store_get` reads the
+secret namespace only for keys under `creds/`.
 
 ## Validate in layers
 

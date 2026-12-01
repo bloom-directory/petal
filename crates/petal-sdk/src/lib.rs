@@ -541,11 +541,7 @@ pub mod sdk {
         };
         match sign::sign_payload_batch(&request).host()? {
             sign::SignBatchResult::Signatures(signatures) => {
-                if signatures.len() != req.payloads.len() {
-                    return Err(SdkError::Message(
-                        "host returned the wrong payload batch signature count".into(),
-                    ));
-                }
+                check_batch_signature_count(req, signatures.len())?;
                 Ok(SignBatchOutcome::Signatures(signatures))
             }
             sign::SignBatchResult::ApprovalPending(approval) => {
@@ -569,6 +565,20 @@ pub mod sdk {
             req.action.as_deref(),
         )
         .map_err(SdkError::Message)
+    }
+
+    /// What [`sign_payload_batch`] checks in Bloom's answer: one signature
+    /// for each payload.
+    pub(crate) fn check_batch_signature_count(
+        req: &PayloadBatchSignRequest,
+        signatures: usize,
+    ) -> Result<(), SdkError> {
+        if signatures != req.payloads.len() {
+            return Err(SdkError::Message(
+                "host returned the wrong payload batch signature count".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// What [`sign_payload_batch`] checks before it calls Bloom.
@@ -670,12 +680,7 @@ pub mod sdk {
                 "eth_call: {to:?} is not an EVM address"
             )));
         }
-        let mut hex = String::with_capacity(2 + data.len() * 2);
-        hex.push_str("0x");
-        for byte in data {
-            hex.push(char::from(HEX_DIGITS[usize::from(byte >> 4)]));
-            hex.push(char::from(HEX_DIGITS[usize::from(byte & 0x0f)]));
-        }
+        let hex = format!("0x{}", crate::claim::to_hex(data));
         Ok(serde_json::json!([{ "to": to, "data": hex }, "latest"]).to_string())
     }
 
@@ -697,8 +702,6 @@ pub mod sdk {
             SdkError::Message("eth_call result is not a 0x hex string".into())
         })
     }
-
-    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
     fn hex_value(digit: u8) -> Option<u8> {
         match digit {
@@ -1956,9 +1959,11 @@ pub fn backend(message: impl Into<String>) -> DispatchResponse {
 ///
 /// The status is the SDK's classification of Bloom's message, which reads
 /// the whole text (petal#25). A backend failure whose text happens to say
-/// `not found` or `invalid`, such as an RPC node's `header not found`, is
-/// therefore `-1` or `-3` here. Where that would mislead, as on a chain
-/// read, map the error yourself.
+/// `not found`, `denied`, `permission` or `invalid` is therefore `-1`, `-2`
+/// or `-3` here, with only that status as its message: an RPC node's
+/// `header not found` is `-1`, and
+/// `backend: store put: Permission denied (os error 13)` is `-2`. Where that
+/// would mislead, as on a chain read, map the error yourself.
 ///
 /// It takes the error or a reference to it, so both
 /// `petal::host_error(&err)` and `.map_err(petal::host_error)` work.

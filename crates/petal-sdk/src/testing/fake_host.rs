@@ -21,8 +21,7 @@ pub fn http_response(status: u16, body: &[u8]) -> HttpResponse {
 /// What Bloom's chain host answers an `eth_call` with when the contract
 /// returns `bytes`, for [`FakeHost::reply_chain`].
 pub fn eth_call_reply(bytes: &[u8]) -> String {
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("\"0x{hex}\"")
+    format!("\"0x{}\"", crate::claim::to_hex(bytes))
 }
 
 /// The error the SDK returns when Bloom answers a host call with `message`,
@@ -387,33 +386,35 @@ impl FakeHost {
         self.secrets.get(key).map(Vec::as_slice)
     }
 
-    /// The HTTP requests made, in order.
+    /// The HTTP requests made, in order, failed ones included.
     pub fn http_requests(&self) -> &[HttpRequest] {
         &self.http_requests
     }
 
-    /// The key requests made, in order, as the canonical JSON sent.
+    /// The key requests made, in order, as the canonical JSON sent, failed
+    /// ones included.
     pub fn key_requests(&self) -> &[Vec<u8>] {
         &self.key_requests
     }
 
-    /// The single-payload sign requests made, in order.
+    /// The single-payload sign requests made, in order, failed ones included.
     pub fn sign_requests(&self) -> &[PayloadSignRequest] {
         &self.sign_requests
     }
 
-    /// The batch sign requests made, in order.
+    /// The batch sign requests made, in order, failed ones included.
     pub fn batch_sign_requests(&self) -> &[PayloadBatchSignRequest] {
         &self.batch_sign_requests
     }
 
-    /// The transactions staged, in order.
+    /// The transactions sent to be staged, in order, failed ones included.
     pub fn staged(&self) -> &[EvmTransaction] {
         &self.staged
     }
 
-    /// The VFS writes made, in order. A write is recorded and changes no
-    /// file: in Bloom a write is a request to the node at that path.
+    /// The VFS writes made, in order, failed ones included. A write is
+    /// recorded and changes no file: in Bloom a write is a request to the
+    /// node at that path.
     pub fn vfs_writes(&self) -> &[(String, Vec<u8>)] {
         &self.vfs_writes
     }
@@ -557,8 +558,8 @@ impl Host for FakeHost {
         max_bytes: usize,
     ) -> Result<HttpResponse, SdkError> {
         let detail = format!("{} {}", req.method, req.url);
-        self.call("http_fetch", &detail)?;
         self.http_requests.push(req.clone());
+        self.call("http_fetch", &detail)?;
         let scripted = self
             .http
             .get_mut(&(req.method.clone(), req.url.clone()))
@@ -573,8 +574,8 @@ impl Host for FakeHost {
 
     fn request_key(&mut self, request_jcs: &[u8]) -> Result<Vec<u8>, SdkError> {
         sdk::check_key_request(request_jcs)?;
-        self.call("request_key", "")?;
         self.key_requests.push(request_jcs.to_vec());
+        self.call("request_key", "")?;
         let outcome = next(&mut self.keys, "request_key")?;
         serde_json::to_vec(&outcome)
             .map_err(|error| SdkError::Message(format!("FakeHost: encode key outcome: {error}")))
@@ -582,11 +583,11 @@ impl Host for FakeHost {
 
     fn sign_payload(&mut self, req: &PayloadSignRequest) -> Result<SignOutcome, SdkError> {
         sdk::check_sign_payload(req)?;
+        self.sign_requests.push(req.clone());
         self.call(
             "sign_payload",
             &format!("{} {}", req.wallet, req.operation_class),
         )?;
-        self.sign_requests.push(req.clone());
         next(&mut self.signatures, "sign_payload")
     }
 
@@ -595,28 +596,25 @@ impl Host for FakeHost {
         req: &PayloadBatchSignRequest,
     ) -> Result<SignBatchOutcome, SdkError> {
         sdk::check_sign_payload_batch(req)?;
+        self.batch_sign_requests.push(req.clone());
         self.call(
             "sign_payload_batch",
             &format!("{} {}", req.wallet, req.operation_class),
         )?;
-        self.batch_sign_requests.push(req.clone());
-        match next(&mut self.batch_signatures, "sign_payload_batch")? {
-            SignBatchOutcome::Signatures(signatures) if signatures.len() != req.payloads.len() => {
-                Err(SdkError::Message(
-                    "host returned the wrong payload batch signature count".into(),
-                ))
-            }
-            outcome => Ok(outcome),
+        let outcome = next(&mut self.batch_signatures, "sign_payload_batch")?;
+        if let SignBatchOutcome::Signatures(signatures) = &outcome {
+            sdk::check_batch_signature_count(req, signatures.len())?;
         }
+        Ok(outcome)
     }
 
     fn tx_stage(&mut self, req: &EvmTransaction) -> Result<StagedTransaction, SdkError> {
         sdk::check_wallet(&req.wallet)?;
+        self.staged.push(req.clone());
         self.call(
             "tx_stage",
             &format!("{} {} {}", req.wallet, req.chain, req.to),
         )?;
-        self.staged.push(req.clone());
         next(&mut self.stages, "tx_stage")
     }
 
@@ -757,9 +755,8 @@ impl Host for FakeHost {
     }
 
     fn vfs_write(&mut self, path: &str, body: &[u8]) -> Result<(), SdkError> {
-        self.call("vfs_write", path)?;
         self.vfs_writes.push((path.to_owned(), body.to_vec()));
-        Ok(())
+        self.call("vfs_write", path)
     }
 
     fn vfs_list(&mut self, path: &str, max_bytes: usize) -> Result<Vec<String>, SdkError> {
@@ -1564,6 +1561,14 @@ mod tests {
         assert_eq!(host.random_bytes(1).unwrap_err(), denied);
         assert_eq!(host.runtime_setting("a").unwrap_err(), denied);
         assert_eq!(host.calls().len(), HOST_CALLS.len());
+        // A failed call still reached Bloom, so its request is recorded, as
+        // it is when a scripted reply is the failure.
+        assert_eq!(host.http_requests(), [request]);
+        assert_eq!(host.key_requests(), [key.to_vec()]);
+        assert_eq!(host.sign_requests(), [sign_request(b"p", None)]);
+        assert_eq!(host.batch_sign_requests(), [batch]);
+        assert_eq!(host.staged(), [transaction()]);
+        assert_eq!(host.vfs_writes(), [("a".to_owned(), Vec::new())]);
         // `now_ms` hides a failed clock as 0, as the SDK's does.
         host.fail_next("try_now_ms", "backend: clock");
         assert_eq!(host.now_ms(), 0);

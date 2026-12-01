@@ -165,10 +165,12 @@ Petal.
   without it, only the status. A message that names no status, such as
   `backend: store put: disk full`, is kept whole either way. Call it
   straight after the failing call. The status comes from the SDK's reading
-  of Bloom's whole message, so a backend failure that says `not found` or
-  `invalid`, such as an RPC node's `header not found`, gets `-1` or `-3`
-  and keeps only that status; map chain-read errors yourself where that
-  would mislead.
+  of Bloom's whole message, so a backend failure whose text says
+  `not found`, `denied`, `permission` or `invalid` gets `-1`, `-2` or `-3`
+  and keeps only that status. An RPC node's `header not found` becomes
+  `-1`, and a disk fault such as
+  `backend: store put: Permission denied (os error 13)` becomes `-2`. Map
+  such errors yourself where that would mislead, as on a chain read.
 - **Store.** `sdk::store_get_opt` reads a key and returns `None` when it is
   missing. `sdk::store_get_secret` reads what `store_put(key, value, true)`
   wrote; `store_get` finds a secret only under `creds/`. Keep secrets under
@@ -177,10 +179,11 @@ Petal.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and
   `list_names(prefix, suffix, max_bytes)` lists the records directly under
-  a prefix, up to the caller's limit. A key under `creds/` is a secret
-  record, as for `store_get`. A record that does not decode is a `-4` that
-  names the key and the line and column, never serde's text, which can
-  quote a stored value.
+  a prefix. `max_bytes` counts every key under the prefix at any depth, and
+  a larger listing is a `-4`, not a shorter list. A key under `creds/` is a
+  secret record, as for `store_get`. A record that does not decode is a
+  `-4` that names the key and the line and column, never serde's text,
+  which can quote a stored value.
 - **`sdk::eth_call(chain, to, data)`** calls a contract at the latest block,
   with `to` and `data` only, and returns the bytes the contract returned.
 - **`petal::units::parse_units` and `format_units`** convert between an
@@ -248,11 +251,20 @@ the error converts to `sdk::describe_error`'s text.
 `petal::testing`, with `FakeHost`, `RouteCtx`, `MapVfs` and
 `wallet_account`, exists only with the SDK's `testing` feature. Enable it
 under `[dev-dependencies]`, as the scaffold does, so it never compiles into a
-component; the SDK refuses to build for `wasm32` with it:
+component; the SDK refuses to build for `wasm32` with it. Repeat the SDK
+under `[dev-dependencies]` with the feature, in the form `[dependencies]`
+uses. Where the workspace pins the SDK, as the scaffold does:
 
 ```toml
 [dev-dependencies]
 petal = { workspace = true, features = ["testing"] }
+```
+
+Where the route crate pins it itself, use the same pin:
+
+```toml
+[dev-dependencies]
+petal = { package = "bloom-petal-sdk", git = "https://github.com/bloom-directory/petal", tag = "v0.2.0", features = ["testing"] }
 ```
 
 Each `petal::store` function has a `_with` form that takes the host, as
