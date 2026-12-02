@@ -162,10 +162,10 @@ Petal.
   host call into one: the code follows Bloom's status, and the message is
   `sdk::describe_error`'s. With the `host-error-detail` feature it keeps
   the reason after Bloom's `not found:`, `denied:`, `permission denied:` or
-  `invalid:` label; without it, only the status. A message that names no status, such as
-  `backend: store put: disk full`, is kept whole either way. Call it
-  straight after the failing call. The status comes from the SDK's reading
-  of Bloom's whole message, so a backend failure whose text says
+  `invalid:` label; without it, only the status. A message that names no
+  status, such as `backend: store put: disk full`, is kept whole either way.
+  Call it straight after the failing call. The status comes from the SDK's
+  reading of Bloom's whole message, so a backend failure whose text says
   `not found`, `denied`, `permission` or `invalid` gets `-1`, `-2` or `-3`
   and keeps only that status. An RPC node's `header not found` becomes
   `-1`, and a disk fault such as

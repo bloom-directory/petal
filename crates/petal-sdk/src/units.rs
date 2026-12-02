@@ -35,8 +35,9 @@ pub fn parse_units(amount: &str, decimals: u32) -> Result<String, String> {
             "amount {amount:?} has more than {decimals} decimal places"
         ));
     }
-    let mut digits = String::with_capacity(whole.len() + decimals as usize);
-    digits.push_str(whole);
+    let mut digits = String::with_capacity(whole.len() + decimals as usize + 1);
+    // `".0"` at 0 decimals leaves no other digit.
+    digits.push_str(if whole.is_empty() { "0" } else { whole });
     digits.push_str(fraction);
     digits.extend(std::iter::repeat_n('0', decimals as usize - fraction.len()));
     uint256(&digits)
@@ -108,6 +109,9 @@ mod tests {
         assert_eq!(parse_units(".5", 6).unwrap(), "500000");
         assert_eq!(parse_units("5.", 6).unwrap(), "5000000");
         assert_eq!(parse_units("007.5", 1).unwrap(), "75");
+        assert_eq!(parse_units(".0", 0).unwrap(), "0");
+        assert_eq!(parse_units(".000", 0).unwrap(), "0");
+        assert_eq!(parse_units(".0", 6).unwrap(), "0");
     }
 
     #[test]

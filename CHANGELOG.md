@@ -75,9 +75,9 @@
     still builds. The `petal::store` `_with` helpers and `address_*_from`
     take a `&mut dyn Host` too. `petal::testing::FakeHost` is an in-memory
     host for tests: a store, a secret store and a VFS, scripted HTTP, chain,
-    signing, key and outbox replies, and a log of every call. It classifies a scripted failure
-    as the SDK classifies Bloom's, runs the checks the SDK runs before a
-    signing or outbox call, and applies Bloom's store key rules.
+    signing, key and outbox replies, and a log of every call. It classifies
+    a scripted failure as the SDK classifies Bloom's, runs the checks the SDK
+    runs before a signing or outbox call, and applies Bloom's store key rules.
     `petal::testing::bloom_error` builds the same errors for a Petal's own
     test host.
   - `SdkError` converts to `String` as `sdk::describe_error`'s text, so `?`

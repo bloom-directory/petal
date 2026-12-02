@@ -331,10 +331,11 @@ impl core::error::Error for SdkError {}
 /// `Result<_, String>`. The text is [`sdk::describe_error`], read when the
 /// conversion runs. Under the `host-error-detail` feature it keeps the
 /// reason after Bloom's `not found:`, `denied:`, `permission denied:` or
-/// `invalid:` label, as long as `?` follows the failing call directly. A message from Bloom that
-/// names no status, such as `backend: store put: disk full`, is kept whole
-/// with or without the feature. One that says `not found`, `denied`,
-/// `permission` or `invalid` anywhere else keeps only that status.
+/// `invalid:` label, as long as `?` follows the failing call directly.
+/// A message from Bloom that names no status, such as
+/// `backend: store put: disk full`, is kept whole with or without the
+/// feature. One that says `not found`, `denied`, `permission` or `invalid`
+/// anywhere else keeps only that status.
 impl From<SdkError> for String {
     fn from(err: SdkError) -> Self {
         sdk::describe_error(&err)
@@ -1687,9 +1688,9 @@ pub const ADDRESS_MAX_BYTES: usize = 128;
 /// are private so that, in normal use, the pair stays the one the host
 /// resolved. That is a discipline aid, not a security boundary:
 /// `petal::testing::wallet_account`, or a [`RawCtx`] passed to
-/// [`Ctx::bind`], can build any value. Bloom's host enforces the boundary: it refuses a guest VFS
-/// path into any wallet account but the selected one, and signing for any
-/// wallet but the trusted one.
+/// [`Ctx::bind`], can build any value. Bloom's host enforces the boundary:
+/// it refuses a guest VFS path into any wallet account but the selected one,
+/// and signing for any wallet but the trusted one.
 ///
 /// One Petal serves several wallets by being dispatched once per wallet. Carry
 /// this value into domain code instead of a bare `&str`, so each function
