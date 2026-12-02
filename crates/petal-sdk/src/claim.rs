@@ -58,7 +58,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{
     Ctx, DispatchResponse, PayloadBatchSignRequest, PayloadSignItem, PayloadSignRequest,
-    SignSelector, error, payload_batch_digest, route_param, validate_payload_batch,
+    SignSelector, WalletAccount, error, payload_batch_digest, route_param, validate_payload_batch,
 };
 
 /// Domain separator for the SDK's default claim nonce. Bloom does not check
@@ -629,11 +629,16 @@ impl PetalClaim {
     /// and `approval_hint` on it as the route needs; keep them byte-identical
     /// across retries (see [`ClaimNonce`]).
     ///
+    /// Pass the [`WalletAccount`] Bloom resolved for this dispatch, from
+    /// [`crate::wallet_account`]: `claim.sign_request(&account, …)`. Bloom
+    /// signs for no other wallet, and taking the account rather than a
+    /// wallet id means a mistyped string cannot name one.
+    ///
     /// Errors: `-3` if the claim covers more than one payload; use
     /// [`PetalClaim::batch_request`].
     pub fn sign_request(
         &self,
-        wallet: &str,
+        account: &WalletAccount,
         selector: SignSelector,
     ) -> Result<PayloadSignRequest, DispatchResponse> {
         let [item] = self.payloads.as_slice() else {
@@ -643,7 +648,7 @@ impl PetalClaim {
             ));
         };
         Ok(PayloadSignRequest {
-            wallet: wallet.to_owned(),
+            wallet: account.wallet().to_owned(),
             preimage: item.preimage.clone(),
             claimed_hash: item.claimed_hash,
             signature_algorithm: self.suite.as_str().to_owned(),
@@ -661,9 +666,13 @@ impl PetalClaim {
     /// The batch sign request for this claim, over the same payloads in the
     /// same order. The same retry rules apply as for
     /// [`PetalClaim::sign_request`].
-    pub fn batch_request(&self, wallet: &str, selector: SignSelector) -> PayloadBatchSignRequest {
+    pub fn batch_request(
+        &self,
+        account: &WalletAccount,
+        selector: SignSelector,
+    ) -> PayloadBatchSignRequest {
         PayloadBatchSignRequest {
-            wallet: wallet.to_owned(),
+            wallet: account.wallet().to_owned(),
             payloads: self.payloads.clone(),
             signature_algorithm: self.suite.as_str().to_owned(),
             operation_class: self.operation_class.clone(),
@@ -872,7 +881,8 @@ fn is_lower_hex(value: &str, length: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+/// Lowercase hex, two digits a byte, with no `0x`.
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -1506,7 +1516,9 @@ mod tests {
             ClaimNonce::Derived,
         )
         .unwrap();
-        let request = claim.sign_request("alice", SignSelector::Exact).unwrap();
+        let alice = crate::testing::wallet_account("alice", 0);
+        let request = claim.sign_request(&alice, SignSelector::Exact).unwrap();
+        assert_eq!(request.wallet, "alice");
         assert_eq!(request.operation_class, "transfer.send");
         assert_eq!(
             request.signature_algorithm,
@@ -1527,14 +1539,11 @@ mod tests {
         .unwrap();
         // One payload request cannot stand for a batch claim.
         assert_eq!(
-            code(
-                &batch
-                    .sign_request("alice", SignSelector::Exact)
-                    .unwrap_err()
-            ),
+            code(&batch.sign_request(&alice, SignSelector::Exact).unwrap_err()),
             -3
         );
-        let request = batch.batch_request("alice", SignSelector::Reusable);
+        let request = batch.batch_request(&alice, SignSelector::Reusable);
+        assert_eq!(request.wallet, "alice");
         assert_eq!(request.payloads, vec![payload(1), payload(2)]);
         assert_eq!(request.operation_class, "transfer.send");
         assert_eq!(request.signature_algorithm, "ed25519-message");

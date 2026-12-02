@@ -53,6 +53,72 @@
   and the `wasm-tools` release; `petal skill [--root]` prints or refreshes a
   Petal's development skill, and `build` and `check` warn while it is stale.
 
+- Helpers each Petal used to copy from another, now in the SDK (#56). No
+  WIT change.
+  - `petal::not_found`, `denied`, `invalid` and `backend` build the route
+    errors `-1` to `-4`, and `petal::host_error(&err)` turns a failed host
+    call into one: the code follows Bloom's status and the message is
+    `sdk::describe_error`.
+  - `sdk::store_get_opt` returns `None` for a missing key, and
+    `sdk::store_get_secret` reads the secret namespace, which `store_get`
+    reads only under `creds/`. `petal::store::get_json`, `put_json`,
+    `put_json_new` and `list_names(prefix, suffix, max_bytes)` read, write
+    and list JSON records and return route errors, in the secret namespace
+    for a key under `creds/`. A record that does not decode or encode is an
+    error that names the key and, for a decode, the line and column, never
+    serde's text, so no stored value is quoted in an error. A listing over
+    `list_names`' `max_bytes`, which counts every key under the prefix at
+    any depth, is a `-4`; nothing is cut short.
+  - `petal::host::Host` has one method per `petal::sdk` host call, and
+    `petal::host::BloomHost` calls Bloom. They are in a module, not at the
+    root, so a Petal that re-exports `petal::*` beside a `Host` of its own
+    still builds. The `petal::store` `_with` helpers and `address_*_from`
+    take a `&mut dyn Host` too. `petal::testing::FakeHost` is an in-memory
+    host for tests: a store, a secret store and a VFS, scripted HTTP, chain,
+    signing, key and outbox replies, and a log of every call. It classifies
+    a scripted failure as the SDK classifies Bloom's, runs the checks the SDK
+    runs before a signing or outbox call, and applies Bloom's store key rules.
+    `petal::testing::bloom_error` builds the same errors for a Petal's own
+    test host.
+  - `SdkError` converts to `String` as `sdk::describe_error`'s text, so `?`
+    passes a failed host call out of a function that returns
+    `Result<_, String>`.
+  - `sdk::eth_call(chain, to, data)` calls a contract at the latest block
+    and decodes the result.
+  - `petal::units::parse_units` and `format_units` convert token amounts to
+    and from base units as decimal strings, for any `uint256`.
+  - `petal::validate_record_id` checks an id before it names a store key or
+    a path. It refuses an id that starts with `.`, which Bloom's store would
+    leave out of its listings.
+  - The scaffold's tests run against `FakeHost`.
+  - The scaffold's `scripts/check-route-architecture.sh` refuses a route
+    file that calls `store_get_secret`, as it refuses the other
+    secret-namespace accessors. A Petal keeps its own copy of the script, so
+    add `store_get_secret` to that check's pattern there too.
+  - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
+    Bloom resolved, `claim.sign_request(&account, …)`, so a claim cannot
+    name another wallet by a mistyped string.
+  - `petal::testing` is behind a new `testing` feature, enabled under
+    `[dev-dependencies]`, and the SDK refuses to build for `wasm32` with it
+    on.
+  - Breaking, for a Petal that moves to this SDK:
+    - `sign_request` and `batch_request` no longer take a wallet id. Pass
+      the account from `petal::wallet_account(ctx)` instead of
+      `account.wallet()`, a wallet string or a literal such as `"main"`.
+      CowSwap and Polymarket call them with a string today.
+    - All of `petal::testing`, including `RouteCtx`, `MapVfs`,
+      `wallet_account` and `PACKAGE_HASH`, needs the `testing` feature. A
+      Petal whose tests use it adds the SDK under `[dev-dependencies]` with
+      `features = ["testing"]`. Polymarket and Pendle use it today, as do
+      the branches moving NEAR Intents and Enso to this SDK.
+    - The root gains `backend`, `denied`, `invalid`, `not_found`,
+      `host_error`, `validate_record_id`, `host`, `store` and `units`. A
+      Petal that glob-imports `petal::*` beside another glob that exports
+      one of these names gets an ambiguity error where it uses the name.
+      No first-party Petal does.
+  - For a type that adopts `petal::host::Host`: every `Host` is a `VfsRead`,
+    so remove the type's own `VfsRead` implementation if it has one.
+
 - `petal::MessageReview` builds the `bloom.message.review.v1` envelope that
   Bloom's v0.5.0 release set requires in `action` before it signs an EIP-712
   or EIP-191 message, and checks it against Broker's limits: size, nesting,

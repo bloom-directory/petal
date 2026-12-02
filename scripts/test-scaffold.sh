@@ -55,6 +55,19 @@ grep -q "tag = \"v$version\"" route/Cargo.toml || {
 cargo test --quiet --manifest-path route/Cargo.toml
 grep -q "source = \"git+https://github.com/bloom-directory/petal?tag=v$version#" route/Cargo.lock
 bash scripts/check-route-architecture.sh
+# A route file that reads the secret namespace is refused.
+printf '%s\n' 'fn key() { let _ = petal::sdk::store_get_secret("agent/key", 64); }' \
+  >route/files/leak.rs
+if bash scripts/check-route-architecture.sh 2>"$tmp/architecture"; then
+  echo "test-scaffold: the architecture check accepted store_get_secret in a route file" >&2
+  exit 1
+fi
+grep -qF "must not reference secret-namespace accessors" "$tmp/architecture" || {
+  echo "test-scaffold: the architecture check refused the route file for another reason:" >&2
+  cat "$tmp/architecture" >&2
+  exit 1
+}
+rm route/files/leak.rs
 scripts/build.sh >/dev/null
 scripts/petal.sh check >/dev/null
 test "$("$PETAL_TOOLS_DIR"/*/bin/petal --version)" = "petal $version"
