@@ -161,8 +161,8 @@ Petal.
   build the `-1` to `-4` responses. `petal::host_error(&err)` turns a failed
   host call into one: the code follows Bloom's status, and the message is
   `sdk::describe_error`'s. With the `host-error-detail` feature it keeps
-  the reason after Bloom's `not found:`, `denied:` or `invalid:` label;
-  without it, only the status. A message that names no status, such as
+  the reason after Bloom's `not found:`, `denied:`, `permission denied:` or
+  `invalid:` label; without it, only the status. A message that names no status, such as
   `backend: store put: disk full`, is kept whole either way. Call it
   straight after the failing call. The status comes from the SDK's reading
   of Bloom's whole message, so a backend failure whose text says

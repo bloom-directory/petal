@@ -330,8 +330,8 @@ impl core::error::Error for SdkError {}
 /// Lets `?` pass a failed host call out of a function that returns
 /// `Result<_, String>`. The text is [`sdk::describe_error`], read when the
 /// conversion runs. Under the `host-error-detail` feature it keeps the
-/// reason after Bloom's `not found:`, `denied:` or `invalid:` label, as long
-/// as `?` follows the failing call directly. A message from Bloom that
+/// reason after Bloom's `not found:`, `denied:`, `permission denied:` or
+/// `invalid:` label, as long as `?` follows the failing call directly. A message from Bloom that
 /// names no status, such as `backend: store put: disk full`, is kept whole
 /// with or without the feature. One that says `not found`, `denied`,
 /// `permission` or `invalid` anywhere else keeps only that status.
@@ -668,6 +668,11 @@ pub mod sdk {
     /// Bloom's chain host reads, and decodes the hex string it answers
     /// with. A revert is Bloom's error, not an `Ok` with revert data. The
     /// route needs the `bloom:chain.read` capability.
+    ///
+    /// Map a failure yourself rather than with [`crate::host_error`]: a
+    /// revert reason or an RPC node's text that says `not found`, `denied`,
+    /// `permission` or `invalid` is classified as that status, so
+    /// `header not found` becomes `-1` and its text is lost (petal#25).
     pub fn eth_call(chain_name: &str, to: &str, data: &[u8]) -> Result<Vec<u8>, SdkError> {
         let result = chain_read(chain_name, "eth_call", &eth_call_params(to, data)?)?;
         eth_call_result(&result)
@@ -1789,14 +1794,20 @@ impl WalletAccount {
 
     /// [`Self::address_evm`] against a caller-supplied reader, for tests and for
     /// Petals that already own a host seam.
-    pub fn address_evm_from<R: VfsRead>(&self, vfs: &mut R) -> Result<String, DispatchResponse> {
+    pub fn address_evm_from<R: VfsRead + ?Sized>(
+        &self,
+        vfs: &mut R,
+    ) -> Result<String, DispatchResponse> {
         let path = self.address_evm_path();
         let bytes = read_address(vfs, &path)?;
         parse_evm_address(&bytes).map_err(|reason| error(-4, format!("{path}: {reason}")))
     }
 
     /// [`Self::address_sol`] against a caller-supplied reader.
-    pub fn address_sol_from<R: VfsRead>(&self, vfs: &mut R) -> Result<String, DispatchResponse> {
+    pub fn address_sol_from<R: VfsRead + ?Sized>(
+        &self,
+        vfs: &mut R,
+    ) -> Result<String, DispatchResponse> {
         let path = self.address_sol_path();
         let bytes = read_address(vfs, &path)?;
         parse_sol_address(&bytes).map_err(|reason| error(-4, format!("{path}: {reason}")))
@@ -1833,7 +1844,7 @@ impl VfsRead for HostVfs {
 /// Bloom does not project at all, reached through [`WalletAccount::path`] such
 /// as `address.btc`, is `NotAFile`, which reaches the guest as `Invalid`. To a
 /// caller both mean this account has no address there, so both report `-1`.
-fn read_address<R: VfsRead>(vfs: &mut R, path: &str) -> Result<Vec<u8>, DispatchResponse> {
+fn read_address<R: VfsRead + ?Sized>(vfs: &mut R, path: &str) -> Result<Vec<u8>, DispatchResponse> {
     // Only a reason this read records may be attached, so clear any older one.
     sdk::clear_host_reason();
     vfs.read(path, ADDRESS_MAX_BYTES).map_err(|err| {

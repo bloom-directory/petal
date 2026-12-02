@@ -236,7 +236,7 @@ impl Host for BloomHost {
 
 /// Any host reads the VFS, so [`crate::WalletAccount::address_evm_from`] and
 /// its Solana twin take a `Host` as they take a [`VfsRead`].
-impl<H: Host> VfsRead for H {
+impl<H: Host + ?Sized> VfsRead for H {
     fn read(&mut self, path: &str, max_bytes: usize) -> Result<Vec<u8>, SdkError> {
         self.vfs_read(path, max_bytes)
     }

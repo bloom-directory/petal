@@ -29,7 +29,7 @@ pub fn get_json<T: serde::de::DeserializeOwned>(
 }
 
 /// [`get_json`] against the caller's host.
-pub fn get_json_with<H: Host, T: serde::de::DeserializeOwned>(
+pub fn get_json_with<H: Host + ?Sized, T: serde::de::DeserializeOwned>(
     host: &mut H,
     key: &str,
     max_bytes: usize,
@@ -54,7 +54,7 @@ pub fn put_json<T: serde::Serialize + ?Sized>(
 }
 
 /// [`put_json`] against the caller's host.
-pub fn put_json_with<H: Host, T: serde::Serialize + ?Sized>(
+pub fn put_json_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
     host: &mut H,
     key: &str,
     value: &T,
@@ -77,7 +77,7 @@ pub fn put_json_new<T: serde::Serialize + ?Sized>(
 }
 
 /// [`put_json_new`] against the caller's host.
-pub fn put_json_new_with<H: Host, T: serde::Serialize + ?Sized>(
+pub fn put_json_new_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
     host: &mut H,
     key: &str,
     value: &T,
@@ -114,7 +114,7 @@ pub fn list_names(
 }
 
 /// [`list_names`] against the caller's host.
-pub fn list_names_with<H: Host>(
+pub fn list_names_with<H: Host + ?Sized>(
     host: &mut H,
     prefix: &str,
     suffix: &str,
@@ -416,6 +416,31 @@ mod tests {
         assert_eq!(
             list_names_with(&mut host, "creds/keys/alice/", ".txt", 1024).unwrap(),
             ["treasury"]
+        );
+    }
+
+    #[test]
+    fn the_helpers_take_a_host_trait_object() {
+        let account = crate::testing::wallet_account("alice", 0);
+        let mut fake = FakeHost::new();
+        fake.with_file(
+            &account.address_evm_path(),
+            b"0x52908400098527886E0F7030069857D2E4169EE7\n",
+        );
+        let host: &mut dyn Host = &mut fake;
+        put_json_with(&mut *host, "drafts/7.json", &draft()).unwrap();
+        put_json_new_with(&mut *host, "drafts/8.json", &draft()).unwrap();
+        assert_eq!(
+            get_json_with::<_, Draft>(&mut *host, "drafts/7.json", 1024).unwrap(),
+            Some(draft())
+        );
+        assert_eq!(
+            list_names_with(&mut *host, "drafts/", ".json", 1024).unwrap(),
+            ["7", "8"]
+        );
+        assert_eq!(
+            account.address_evm_from(&mut *host).unwrap(),
+            "0x52908400098527886E0F7030069857D2E4169EE7"
         );
     }
 }
