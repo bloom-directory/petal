@@ -54,25 +54,6 @@ cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk
 scripts/petal.sh skill --root .
 ```
 
-### Until 0.2.0 is tagged
-
-Version 0.2.0 is on `master` and has no tag yet, so the commands above cannot
-find `v0.2.0`. Until the tag exists, use a `master` commit in its place:
-
-1. Find the commit, and install the CLI from it:
-
-   ```sh
-   git ls-remote https://github.com/bloom-directory/petal refs/heads/master
-   cargo install --locked --git https://github.com/bloom-directory/petal --rev <commit> bloom-petal-cli
-   ```
-
-2. After `petal new`, replace `tag = "v0.2.0"` in `route/Cargo.toml` with
-   `rev = "<commit>"`, all 40 characters, and `@v0.2.0` in
-   `.github/workflows/release.yml` with `@<commit>`.
-
-The rest works as described above. To move to a later commit, change both and
-run the upgrade commands. When the tag exists, change both back to it.
-
 A packaged Bloom builds, installs and runs any Petal, but signs and derives
 keys only for the Petals its installer catalogs.
 
@@ -176,20 +157,27 @@ Petal.
   wrote; `store_get` finds a secret only under `creds/`. Keep secrets under
   `creds/`: `store_del` and `store_list` reach the secret namespace only
   there, so a secret under another key cannot be deleted or listed.
+  Deleting a missing key succeeds.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and
   `list_names(prefix, suffix, max_bytes)` lists the records directly under
-  a prefix. `max_bytes` counts every key under the prefix at any depth, and
-  a larger listing is a `-4`, not a shorter list. A key under `creds/` is a
+  a prefix; a `suffix` such as `/order.json` lists the directories that hold
+  that file. It skips names that are not safe path segments, so a total
+  that must count every record uses `store_list`. `max_bytes` counts every
+  key under the prefix at any depth, and a larger listing is a `-4`, not a
+  shorter list. A key under `creds/` is a
   secret record, as for `store_get`. A record that does not decode is a
   `-4` that names the key and the line and column, never serde's text,
   which can quote a stored value.
 - **`sdk::eth_call(chain, to, data)`** calls a contract at the latest block,
   with `to` and `data` only, and returns the bytes the contract returned.
+  Map its failures yourself, not with `host_error`: a revert reason or an
+  RPC node's text that says `not found`, `denied`, `permission` or `invalid`
+  is classified as that status, and its text is lost.
 - **`petal::units::parse_units` and `format_units`** convert between an
   amount such as `"1.5"` and base units such as `"1500000"`, as decimal
   strings, for any `uint256`. `parse_units` refuses an amount finer than the
-  token's decimals; it never rounds.
+  token's decimals; it never rounds. Neither quotes the amount in an error.
 - **`petal::validate_record_id`** checks an id that names a stored record,
   such as a draft, before it goes into a store key or a path.
 - **`PetalClaim::sign_request` and `batch_request`** take the
@@ -398,10 +386,9 @@ is immutable: Petal lockfiles record the commit it named, and Petals' release
 workflows may reference it. Protect `v*` tags against updates and deletion
 with a repository ruleset.
 
-Version 0.2.0 is on `master` without a tag while Petals move to it by commit.
-Until it is tagged, every `master` commit at 0.2.0 passes the CLI's version
-check as the same SDK. Tag a commit at 0.2.0, then move `master` to the next
-version in the next commit.
+After tagging, move `master` to the next version with a `-dev` suffix, such as
+`0.2.1-dev`, in the next commit, so the CLI's version check tells a `master`
+commit from the release.
 
 ## Packaging a Petal
 

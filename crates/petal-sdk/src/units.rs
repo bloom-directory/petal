@@ -20,6 +20,8 @@ const UINT256_MAX: &str =
 /// than the token can represent is refused, never rounded, though trailing
 /// zeros are fine: `"1.50"` at 1 decimal is `"15"`. The result fits a
 /// `uint256` and has no leading zeros.
+///
+/// An error never quotes `amount`, which may be a value read from the store.
 pub fn parse_units(amount: &str, decimals: u32) -> Result<String, String> {
     check_decimals(decimals)?;
     let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
@@ -27,13 +29,11 @@ pub fn parse_units(amount: &str, decimals: u32) -> Result<String, String> {
         .iter()
         .all(|part| part.bytes().all(|byte| byte.is_ascii_digit()));
     if !plain || (whole.is_empty() && fraction.is_empty()) {
-        return Err(format!("amount {amount:?} is not a plain decimal number"));
+        return Err("amount is not a plain decimal number".to_owned());
     }
     let fraction = fraction.trim_end_matches('0');
     if fraction.len() > decimals as usize {
-        return Err(format!(
-            "amount {amount:?} has more than {decimals} decimal places"
-        ));
+        return Err(format!("amount has more than {decimals} decimal places"));
     }
     let mut digits = String::with_capacity(whole.len() + decimals as usize + 1);
     // `".0"` at 0 decimals leaves no other digit.
@@ -42,7 +42,7 @@ pub fn parse_units(amount: &str, decimals: u32) -> Result<String, String> {
     digits.extend(std::iter::repeat_n('0', decimals as usize - fraction.len()));
     uint256(&digits)
         .map(str::to_owned)
-        .ok_or_else(|| format!("amount {amount:?} is too large"))
+        .ok_or_else(|| "amount is too large for a uint256".to_owned())
 }
 
 /// Convert base units, such as `"1500000"`, to the amount a person reads,
@@ -50,10 +50,11 @@ pub fn parse_units(amount: &str, decimals: u32) -> Result<String, String> {
 /// amount has no `.`.
 ///
 /// `base_units` is a decimal `uint256`, as a contract or an API returns it.
+/// An error never quotes it.
 pub fn format_units(base_units: &str, decimals: u32) -> Result<String, String> {
     check_decimals(decimals)?;
-    let digits = uint256(base_units)
-        .ok_or_else(|| format!("{base_units:?} is not a uint256 in base units"))?;
+    let digits =
+        uint256(base_units).ok_or_else(|| "base units are not a decimal uint256".to_owned())?;
     let decimals = decimals as usize;
     let padded = format!("{digits:0>width$}", width = decimals + 1);
     let (whole, fraction) = padded.split_at(padded.len() - decimals);
@@ -170,6 +171,21 @@ mod tests {
         let over = format!("{UINT256_MAX}0");
         assert!(format_units(&over, 6).is_err());
         assert!(format_units("1", 78).is_err());
+    }
+
+    #[test]
+    fn no_error_quotes_the_amount() {
+        // The amount may come from the store; a long one would also make a
+        // long error.
+        let long = "9".repeat(100_000);
+        for amount in ["12x34", "1.2345678", &long] {
+            let error = parse_units(amount, 6).unwrap_err();
+            assert!(!error.contains(amount) && error.len() < 64, "{error}");
+        }
+        for value in ["12x34", &format!("{UINT256_MAX}0")] {
+            let error = format_units(value, 6).unwrap_err();
+            assert!(!error.contains(value) && error.len() < 64, "{error}");
+        }
     }
 
     #[test]

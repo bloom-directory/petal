@@ -48,13 +48,6 @@ To upgrade, change the tag, run
 refresh this skill with `scripts/petal.sh skill --root .`. `petal build` and
 `petal check` warn while it is stale.
 
-Until `v0.2.0` is tagged, that tag does not exist. Install the CLI with
-`--rev <commit>`, a commit on the SDK repository's `master`, and in a new
-scaffold replace `tag = "v0.2.0"` in `route/Cargo.toml` with
-`rev = "<commit>"` and `@v0.2.0` in `.github/workflows/release.yml` with
-`@<commit>`. A Petal that already pins a commit keeps it until the tag
-exists.
-
 ## Resolve the product and trust contract
 
 WIT defines the portable component interface. Bloom's installer provenance,
@@ -484,8 +477,9 @@ boundary between the secret namespace and the readable VFS as a hard wall and
 add tests that confirm public routes and packaged artifacts contain no secret
 value. Read a secret with `host.store_get_secret`, in the route crate's
 shared code and never in a route file; the scaffold's
-`scripts/check-route-architecture.sh` refuses it there. `store_get` reads the
-secret namespace only for keys under `creds/`.
+`scripts/check-route-architecture.sh` refuses it there, and refuses a route
+file that names a `creds/` key, which is in the secret namespace too.
+`store_get` reads the secret namespace only for keys under `creds/`.
 
 ## Validate in layers
 
@@ -677,17 +671,20 @@ With the SDK's `host-error-detail` feature, `petal::sdk::describe_error(&err)`
 reads `invalid: <reason>` where `err.message()` reads only `invalid`. Call it
 straight after the failing call: the next host call replaces the reason.
 `petal::host_error(&err)` is the route error with that message and the code
-of Bloom's status. On
-the mount a route error is a bare EIO or EINVAL. Bloom keeps a failed write's
-message, with its `path` and `at_ms`, at `petals/<name>/last_error.json` until
-that path's next write succeeds; for a read, reproduce with `bloom vfs cat`.
-Machine drops the message of any `-2` response, as described below.
+of Bloom's status. On the mount a route error has no message and each code its
+own error: `-1` is ENOENT, `-2` EACCES, `-3` EINVAL and `-4` EIO. Bloom keeps a
+failed write's message, with its `path` and `at_ms`, at
+`petals/<name>/last_error.json` until that path's next write succeeds, a `-2`
+write's included; for a read, reproduce with `bloom vfs cat`. Machine drops
+the message of a `-2` read, as described below.
 
 ## Troubleshoot a bare `permission denied`
 
-Bloom drops the message of every denial. A route response with code `-2`
-(`RouteError::Denied`) reaches the caller only as `permission denied`: EACCES
-on the mount, JSON-RPC `-32007` through `bloom vfs`. The SDK reports a host
+Bloom drops the message of every denial it returns. A route response with
+code `-2` (`RouteError::Denied`) reaches the caller only as
+`permission denied`: EACCES on the mount, JSON-RPC `-32007` through
+`bloom vfs`. A failed write still leaves its message in
+`petals/<name>/last_error.json`. The SDK reports a host
 denial as `SdkError::Host(HostStatus::Denied)`, and the route chooses the code:
 a route that maps it to `-2` gives a bare `permission denied`, while SDK
 helpers such as `petal::read_store` return `-4`, which reaches the caller as
@@ -706,11 +703,12 @@ helpers such as `petal::read_store` return `-4`, which reaches the caller as
   signature, the owner-only `/petal-signing-requests/<id>.json` carries the
   `ceremony_url`; when the wallet policy must first allow the package hash, the
   id names that policy update instead. It becomes `permission denied` only when
-  the route returns `-2` for it, and then its message is lost, so record the
-  pending state in a readable file. After the owner approves, retry the exact
-  same write. A retry that changes the payload or the claim, including the
-  claim's nonce or effects, is a new request with its own approval. A retry
-  that keeps the claim but changes its `action` or `advisory` is refused
+  the route returns `-2` for it, and then the caller sees no message unless
+  it reads `last_error.json`, so record the pending state in a readable file.
+  After the owner approves, retry the exact same write. A retry that changes
+  the payload or the claim, including the claim's nonce or effects, is a new
+  request with its own approval. A retry that keeps the claim but changes its
+  `action` or `advisory` is refused
   (`exact signing retry differs from its persisted operation identity`). A
   retry while the owner's ceremony is still open reports the same pending
   request again. With the exact selector, once the ceremony ends without
