@@ -1949,11 +1949,12 @@ pub fn not_found(message: impl Into<String>) -> DispatchResponse {
     error(-1, message)
 }
 
-/// `-2`: the caller may not do this. Machine drops the message of a `-2`
-/// response, so a reader sees a bare "permission denied". Bloom keeps a
-/// failed write's message, this one included, in the Petal's
-/// `petals/<name>/last_error.json`, where the caller can read it, so keep
-/// anything private out of it.
+/// `-2`: the caller may not do this. From Bloom v0.5.2, `bloom vfs` reports
+/// the message as `permission denied: <message>`; the mount reports only
+/// EACCES, and earlier releases dropped the message. Bloom also keeps a failed
+/// write's message, this one included, in `petals/<name>/last_error.json`:
+/// one record per Petal, which anyone who can read `petals/<name>/` can read,
+/// whichever wallet the write was for. Keep anything private out of it.
 pub fn denied(message: impl Into<String>) -> DispatchResponse {
     error(-2, message)
 }

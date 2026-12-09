@@ -126,11 +126,14 @@ distinct synthetic refusals through the actual Machine VM. It grants no signing
 authority. The existing CI workflow exposes this check through manual dispatch
 with one full `machine_ref`; ordinary CI also builds the opted-in component.
 
-Current Machine converts a route's -2 response to message-less PermissionDenied,
-so an agent using IPC still sees only "permission denied". The address helper
-and conformance fixture use -2 for denials; VM-level evidence does not prove
-IPC propagation. Machine's owner must confirm which exact-signing explanations
-are safe to expose before a consumer routes them through another error code.
+From [Bloom #546](https://github.com/bloom-directory/bloom/pull/546), released
+in Bloom v0.5.2, Machine passes a route's -2 message to an agent using IPC as
+`permission denied: <message>`; the mount still reports only EACCES. Earlier
+releases dropped it. The address helper and conformance fixture use -2 for
+denials, so with the feature the host's reason they append reaches that agent.
+Bloom also keeps a failed write's message in `petals/<name>/last_error.json`,
+one record per Petal that anyone who can read `petals/<name>/` can read. Keep
+anything private out of every route error message.
 
 ## Shared helpers
 
@@ -379,16 +382,22 @@ remove them.
 
 ## Releasing the SDK
 
-The workspace version is the release: bump it in `Cargo.toml`, merge, then
-tag that commit `v<version>`. The release workflow refuses a tag that does not
-match the version, because `petal new` writes `v<CLI version>`. A released tag
-is immutable: Petal lockfiles record the commit it named, and Petals' release
+The workspace version is the release. Bump it in the release's own pull
+request, everywhere it appears: `version` under `[package]` and
+`[workspace.package]` in the root `Cargo.toml`, the `=` pins on the contract
+and builder in `crates/petal-builder/Cargo.toml` and
+`crates/petal-cli/Cargo.toml`, and `metadata.version` in the skill; then run
+`cargo update --workspace` for `Cargo.lock`. Merge, then tag that commit
+`v<version>` at once: until the tag exists, `petal new` from `master` writes a
+tag that is not there. The release workflow refuses a tag that does not match
+the version, because `petal new` writes `v<CLI version>`. A released tag is
+immutable: Petal lockfiles record the commit it named, and Petals' release
 workflows may reference it. Protect `v*` tags against updates and deletion
 with a repository ruleset.
 
-After tagging, move `master` to the next version with a `-dev` suffix, such as
-`0.2.1-dev`, in the next commit, so the CLI's version check tells a `master`
-commit from the release.
+Between releases `master` keeps the last release's version, so `petal new`
+from `master` pins a tag that exists. The CLI's version check then cannot tell
+a `master` build from the release, so install the CLI by its tag.
 
 ## Packaging a Petal
 

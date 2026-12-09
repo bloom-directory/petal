@@ -161,7 +161,9 @@
   keeps its reason. Match refusal codes such as `APPROVAL_NOT_FOUND` in the
   reason, not the status.
   Local argument validation clears stale reasons. Store and address helpers
-  append the current read's reason; Machine still drops -2 denial messages at IPC.
+  append the current read's reason. From Bloom v0.5.2, `bloom vfs` shows a -2
+  message as `permission denied: <message>`, so it reaches the caller; the
+  mount shows only EACCES, and earlier Bloom releases dropped it.
 
 - Establish the canonical `bloom:route@0.1.0` contract.
 - Extract the shared Rust SDK and route builder.

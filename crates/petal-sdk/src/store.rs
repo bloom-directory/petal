@@ -66,11 +66,11 @@ pub fn put_json_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
 /// Encode `value` and store it at `key` only if the key is free.
 ///
 /// Bloom answers a taken key with `denied: store key already exists`, so that
-/// is a `-2` here like any other refusal. A reader sees a bare "permission
-/// denied"; after a failed write, the message is in the Petal's
-/// `petals/<name>/last_error.json`. A route that should say "that id is
-/// taken" calls [`Host::store_put_new`] and matches `HostStatus::Denied`
-/// itself.
+/// is a `-2` here like any other refusal, with the message [`host_error`]
+/// gives it. From Bloom v0.5.2, `bloom vfs` shows that message after
+/// `permission denied: `; the mount reports only EACCES. A route that should
+/// say "that id is taken" calls [`Host::store_put_new`] and matches
+/// `HostStatus::Denied` itself.
 pub fn put_json_new<T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
