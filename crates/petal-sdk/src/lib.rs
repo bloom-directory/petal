@@ -722,9 +722,9 @@ pub mod sdk {
     /// Read a state key. A missing key is `HostStatus::NotFound`; use
     /// [`store_get_opt`] where "no record yet" is an ordinary answer.
     ///
-    /// This reads the secret namespace only for keys under `creds/`. Read
-    /// anything else written with `store_put(key, value, true)` through
-    /// [`store_get_secret`].
+    /// This reads the secret namespace only for `creds` and the keys under
+    /// `creds/`. Read anything else written with
+    /// `store_put(key, value, true)` through [`store_get_secret`].
     pub fn store_get(key: &str, max_bytes: usize) -> Result<Vec<u8>, SdkError> {
         store_get_opt(key, max_bytes)?.ok_or(SdkError::Host(HostStatus::NotFound))
     }
@@ -1954,7 +1954,8 @@ pub fn not_found(message: impl Into<String>) -> DispatchResponse {
 /// EACCES, and earlier releases dropped the message. Bloom also keeps a failed
 /// write's message, this one included, in `petals/<name>/last_error.json`:
 /// one record per Petal, which anyone who can read `petals/<name>/` can read,
-/// whichever wallet the write was for. Keep anything private out of it.
+/// whichever wallet the write was for, and Bloom logs it. Keep anything
+/// private, such as a ceremony link, out of it.
 pub fn denied(message: impl Into<String>) -> DispatchResponse {
     error(-2, message)
 }

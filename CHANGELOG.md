@@ -23,7 +23,12 @@
     a lockfile that records the repository at more than one commit.
     `scripts/petal.sh` checks each tag and commit pin before it first runs a
     cached CLI for it;
-  - the release workflow refuses a tag that is not the workspace version.
+  - the release workflow refuses a tag that is not the workspace version;
+  - a Petal that pinned a `master` commit before the tag already reports
+    0.2.0, so this CLI accepts it and nothing tells it to move. Pin
+    `tag = "v0.2.0"` in `route/Cargo.toml` and `@v0.2.0` in
+    `.github/workflows/release.yml`, as `petal new` writes, then run
+    `cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk`.
 - The reusable release workflow runs no code from the Petal where it builds
   or runs the CLI that packages the release, so the `tooling_commit` in
   `petal-release.json` names the CLI that made the archive, unless the
@@ -57,12 +62,13 @@
     `sdk::describe_error`.
   - `sdk::store_get_opt` returns `None` for a missing key, and
     `sdk::store_get_secret` reads the secret namespace, which `store_get`
-    reads only under `creds/`. `petal::store::get_json`, `put_json`,
-    `put_json_new` and `list_names(prefix, suffix, max_bytes)` read, write
-    and list JSON records and return route errors, in the secret namespace
-    for a key under `creds/`. A record that does not decode or encode is an
-    error that names the key and, for a decode, the line and column, never
-    serde's text, so no stored value is quoted in an error. A listing over
+    reads only at `creds` and under `creds/`. `petal::store::get_json`,
+    `put_json`, `put_json_new` and `list_names(prefix, suffix, max_bytes)`
+    read, write and list JSON records and return route errors, in the secret
+    namespace for `creds` or a key under `creds/`. A record that does not
+    decode or encode is an error that names the key and, for a decode, the
+    line and column, never serde's text, so no stored value is quoted in an
+    error. A listing over
     `list_names`' `max_bytes`, which counts every key under the prefix at
     any depth, is a `-4`; nothing is cut short.
   - `petal::host::Host` has one method per `petal::sdk` host call, and
@@ -98,10 +104,12 @@
     `[dev-dependencies]` with the `testing` feature, so its tests run against
     `FakeHost`.
   - The scaffold's `scripts/check-route-architecture.sh` refuses a route
-    file that calls `store_get_secret` or names a `creds/` key, as it refuses
-    the other secret-namespace accessors. A Petal keeps its own copy of the
-    script, so add `store_get_secret|"creds/` to that check's pattern there
-    too.
+    file that calls `store_get_secret` or names the `creds` key or a key
+    under `creds/`, as it refuses the other secret-namespace accessors. With
+    `rg` installed it now searches hidden and ignored route files too, which
+    `petal build` compiles. A Petal keeps its own copy of the script, so add
+    `store_get_secret|"creds[/"]` to that check's pattern there, and
+    `--hidden --no-ignore` to its `rg` calls.
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
     Bloom resolved, `claim.sign_request(&account, …)`, so a claim cannot
     name another wallet by a mistyped string.
@@ -163,7 +171,8 @@
   Local argument validation clears stale reasons. Store and address helpers
   append the current read's reason. From Bloom v0.5.2, `bloom vfs` shows a -2
   message as `permission denied: <message>`, so it reaches the caller; the
-  mount shows only EACCES, and earlier Bloom releases dropped it.
+  mount shows only EACCES, and earlier Bloom releases dropped it. Keep
+  anything private, such as a ceremony link, out of a route error message.
 
 - Establish the canonical `bloom:route@0.1.0` contract.
 - Extract the shared Rust SDK and route builder.

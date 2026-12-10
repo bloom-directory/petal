@@ -10,10 +10,12 @@ cd "$ROOT"
 
 failed=0
 
+# `petal build` compiles hidden and ignored route files too, so search them as
+# grep does.
 if command -v rg >/dev/null 2>&1; then
-  search_lines() { rg -n -- "$@"; }
-  search_quiet() { rg -q -- "$@"; }
-  search_files() { rg -l -- "$@"; }
+  search_lines() { rg --hidden --no-ignore -n -- "$@"; }
+  search_quiet() { rg --hidden --no-ignore -q -- "$@"; }
+  search_files() { rg --hidden --no-ignore -l -- "$@"; }
 else
   search_lines() {
     local pattern="$1"
@@ -50,9 +52,10 @@ if search_lines 'petal[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:
 fi
 
 # Route files must not touch the secret namespace; only shared write paths may.
-# A `creds/` key is in the secret namespace too, whichever store call reads it.
-if search_files 'store_get_secret|secret_key|load_secret_bytes|load_secret_json|"secrets"|"creds/' route/files >/dev/null; then
-  echo "route architecture check: route files must not reference secret-namespace accessors or creds/ keys" >&2
+# The `creds` key and every key under `creds/` are in the secret namespace
+# too, whichever store call reads them.
+if search_files 'store_get_secret|secret_key|load_secret_bytes|load_secret_json|"secrets"|"creds[/"]' route/files >/dev/null; then
+  echo "route architecture check: route files must not reference secret-namespace accessors or creds keys" >&2
   failed=1
 fi
 

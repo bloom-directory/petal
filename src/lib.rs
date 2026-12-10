@@ -289,6 +289,23 @@ mod tests {
         }
     }
 
+    /// A release bumps the skill's version with the workspace's, so a host
+    /// serves a skill that names the release it came from.
+    #[test]
+    fn skill_version_is_the_workspace_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        let frontmatter = PETAL_DEVELOPMENT_SKILL
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---\n"))
+            .map(|(frontmatter, _)| frontmatter)
+            .expect("skill starts with a frontmatter block");
+        let line = format!("  version: \"{version}\"");
+        assert!(
+            frontmatter.lines().any(|candidate| candidate == line),
+            "the skill's metadata.version must be {version}"
+        );
+    }
+
     #[test]
     fn writes_the_embedded_tree() {
         let tmp = tempfile::tempdir().unwrap();

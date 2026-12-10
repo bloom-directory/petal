@@ -41,8 +41,11 @@ registry provides.
   bloom-petal-sdk`.
 - A release must bump the workspace version before tagging, and the release
   workflow checks that the tag matches.
-- 0.2.0 is merged before it is tagged, so that Petals can move to it first.
-  Until the tag exists a Petal pins a `master` commit, and `petal new` output,
-  which names the tag, needs its pin changed to that commit by hand.
+- 0.2.0 was merged before it was tagged, so that Petals could move to it
+  first; until the tag existed a Petal pinned a `master` commit. Later
+  releases are tagged as soon as their pull request merges, and between
+  releases `master` keeps the last release's version, so `petal new` names a
+  tag that exists, apart from the gap between a release's merge and its tag
+  (README, Releasing the SDK).
 - crates.io remains the terminal channel (ADR 0001). Publishing there turns
   the tag pin into `version = "=X.Y.Z"`, with the same version check.

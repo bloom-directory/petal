@@ -371,9 +371,9 @@ impl FakeHost {
     /// `"http_fetch GET https://api.example/price"`,
     /// `"chain_read base eth_call"`, `"sign_payload alice transfer.send"`,
     /// `"tx_stage alice base 0x…"`. Stored values, request bodies and headers
-    /// are never logged. A URL is logged without its query string or
-    /// fragment, which may carry a key, but with its whole path, so a key an
-    /// API takes in the path is in the log.
+    /// are never logged. A URL is logged without its userinfo, query string
+    /// or fragment, which may carry a key, but with its whole path, so a key
+    /// an API takes in the path is in the log.
     pub fn calls(&self) -> &[String] {
         &self.calls
     }
@@ -538,6 +538,20 @@ fn too_large(needed: usize) -> SdkError {
     SdkError::Host(HostStatus::BufferTooSmall { needed })
 }
 
+/// `url` as the call log shows it: without its userinfo, query string or
+/// fragment, any of which may carry a key.
+fn logged_url(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default();
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
 /// Bloom's rule for a store key, applied as Bloom applies it: to the key
 /// under its namespace. `Err` is the message Bloom sends. Keep this in step
 /// with `validate_key` in Bloom's `crates/bloom-petals/src/private_store.rs`.
@@ -570,10 +584,10 @@ impl Host for FakeHost {
         req: &HttpRequest,
         max_bytes: usize,
     ) -> Result<HttpResponse, SdkError> {
-        // The query string and fragment may carry a key, so the log and the
-        // "no reply" error leave them out; `http_requests` keeps the request.
-        let path = req.url.split(['?', '#']).next().unwrap_or_default();
-        let detail = format!("{} {path}", req.method);
+        // The log and the "no reply" error leave out what may carry a key;
+        // `http_requests` keeps the request whole.
+        let shown = logged_url(&req.url);
+        let detail = format!("{} {shown}", req.method);
         self.http_requests.push(req.clone());
         self.call("http_fetch", &detail)?;
         let scripted = self
@@ -581,7 +595,14 @@ impl Host for FakeHost {
             .get_mut(&(req.method.clone(), req.url.clone()))
             .and_then(VecDeque::pop_front)
             .or_else(|| self.http_handler.as_mut().and_then(|handler| handler(req)));
-        let response = reply(scripted, &format!("http_fetch {detail}"))?;
+        // A reply is scripted for the whole URL, so say so when part of it is
+        // not shown: a reply for another query looks scripted here.
+        let call = if shown == req.url {
+            format!("http_fetch {detail}")
+        } else {
+            format!("http_fetch {detail}, whose whole URL a reply must match")
+        };
+        let response = reply(scripted, &call)?;
         if response.body.len() > max_bytes {
             return Err(too_large(response.body.len()));
         }
@@ -1228,19 +1249,57 @@ mod tests {
     }
 
     #[test]
-    fn the_call_log_leaves_out_a_url_s_query_and_fragment() {
+    fn the_call_log_leaves_out_a_url_s_userinfo_query_and_fragment() {
+        let mut host = FakeHost::new();
+        let urls = [
+            "https://user:SECRET@api.example/price?apikey=SECRET#SECRET",
+            "https://SECRET@api.example/price#SECRET?apikey=SECRET",
+            "https://user:SECRET@api.example?apikey=SECRET",
+        ];
+        for url in urls {
+            let request = HttpRequest {
+                method: "GET".into(),
+                url: url.into(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            };
+            let error = host.http_fetch(&request, 64).unwrap_err();
+            let error = format!("{error:?}");
+            assert!(!error.contains("SECRET"), "{error}");
+            // Replies match the whole URL, which the error does not show.
+            assert!(
+                error.contains("whose whole URL a reply must match"),
+                "{error}"
+            );
+        }
+        assert_eq!(
+            host.calls(),
+            [
+                "http_fetch GET https://api.example/price",
+                "http_fetch GET https://api.example/price",
+                "http_fetch GET https://api.example",
+            ]
+        );
+        // The requests themselves are kept whole for assertions.
+        assert_eq!(host.http_requests()[0].url, urls[0]);
+    }
+
+    #[test]
+    fn a_url_shown_whole_has_no_note_about_matching_it() {
         let mut host = FakeHost::new();
         let request = HttpRequest {
             method: "GET".into(),
-            url: "https://api.example/price?apikey=SECRET#SECRET".into(),
+            url: "https://api.example/price".into(),
             headers: Vec::new(),
             body: Vec::new(),
         };
         let error = host.http_fetch(&request, 64).unwrap_err();
-        assert!(!format!("{error:?}").contains("SECRET"), "{error:?}");
-        assert_eq!(host.calls(), ["http_fetch GET https://api.example/price"]);
-        // The request itself is kept whole for assertions.
-        assert_eq!(host.http_requests()[0].url, request.url);
+        assert_eq!(
+            error,
+            SdkError::Message(
+                "FakeHost: no reply scripted for http_fetch GET https://api.example/price".into()
+            )
+        );
     }
 
     #[test]

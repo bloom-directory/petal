@@ -4,9 +4,9 @@
 //! `get_json_with(&mut host, key, …)` takes the [`Host`] the caller already
 //! holds, so the code around it runs in a test.
 //!
-//! A key under `creds/` is in the secret namespace, as for
-//! [`crate::sdk::store_get`] and [`crate::sdk::store_put`]; every other key
-//! is state.
+//! The key `creds` and every key under `creds/` are in the secret namespace,
+//! as for [`crate::sdk::store_get`] and [`crate::sdk::store_put`]; every
+//! other key is state.
 //!
 //! A record that cannot be decoded or encoded is a `-4` that names the key
 //! and, for a decode, where the JSON failed. It never carries serde's own

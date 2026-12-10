@@ -56,11 +56,17 @@ cargo test --quiet --manifest-path route/Cargo.toml
 grep -q "source = \"git+https://github.com/bloom-directory/petal?tag=v$version#" route/Cargo.lock
 bash scripts/check-route-architecture.sh
 # A route file that reads the secret namespace is refused, through a secret
-# accessor or through a `creds/` key.
+# accessor, the `creds` key or a key under `creds/`, and in a hidden directory
+# too, which `petal build` compiles like any other. Each case is the file
+# under route/files, a `|`, then its source.
+mkdir route/files/.hidden
 for leak in \
-  'fn key() { let _ = petal::sdk::store_get_secret("agent/key", 64); }' \
-  'fn key() { let _ = petal::read_store("creds/api.json"); }'; do
-  printf '%s\n' "$leak" >route/files/leak.rs
+  'leak.rs|fn key() { let _ = petal::sdk::store_get_secret("agent/key", 64); }' \
+  'leak.rs|fn key() { let _ = petal::read_store("creds/api.json", 64); }' \
+  'leak.rs|fn key() { let _ = petal::read_store("creds", 64); }' \
+  '.hidden/leak.rs|fn key() { let _ = petal::read_store("creds/api.json", 64); }'; do
+  file="route/files/${leak%%|*}"
+  printf '%s\n' "${leak#*|}" >"$file"
   if bash scripts/check-route-architecture.sh 2>"$tmp/architecture"; then
     echo "test-scaffold: the architecture check accepted a secret read in a route file: $leak" >&2
     exit 1
@@ -70,8 +76,9 @@ for leak in \
     cat "$tmp/architecture" >&2
     exit 1
   }
+  rm "$file"
 done
-rm route/files/leak.rs
+rmdir route/files/.hidden
 scripts/build.sh >/dev/null
 scripts/petal.sh check >/dev/null
 test "$("$PETAL_TOOLS_DIR"/*/bin/petal --version)" = "petal $version"
