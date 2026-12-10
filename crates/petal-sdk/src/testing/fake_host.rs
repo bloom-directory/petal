@@ -373,7 +373,9 @@ impl FakeHost {
     /// `"tx_stage alice base 0x…"`. Stored values, request bodies and headers
     /// are never logged. A URL is logged without its userinfo, query string
     /// or fragment, which may carry a key, but with its whole path, so a key
-    /// an API takes in the path is in the log.
+    /// an API takes in the path is in the log. A URL with an `@` that cannot
+    /// be split as a URL parser would split it is logged as
+    /// `<malformed URL>`.
     pub fn calls(&self) -> &[String] {
         &self.calls
     }
@@ -538,18 +540,42 @@ fn too_large(needed: usize) -> SdkError {
     SdkError::Host(HostStatus::BufferTooSmall { needed })
 }
 
-/// `url` as the call log shows it: without its userinfo, query string or
-/// fragment, any of which may carry a key.
+/// `url` as the call log shows it, without its userinfo, query string or
+/// fragment, any of which may carry a key. An `http` or `https` URL is split
+/// as a URL parser splits it: the authority ends at the first `/`, `\`, `?`
+/// or `#` after the scheme, and its userinfo at the authority's last `@`. A
+/// URL that cannot be split that way and holds an `@`, such as one whose port
+/// is not a number because a password holds one of those characters, is
+/// shown as `<malformed URL>`.
 fn logged_url(url: &str) -> String {
-    let url = url.split(['?', '#']).next().unwrap_or_default();
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
+    const MALFORMED: &str = "<malformed URL>";
+    let http = ["https:", "http:"].into_iter().find_map(|scheme| {
+        url.get(..scheme.len())
+            .filter(|head| head.eq_ignore_ascii_case(scheme))
+            .map(|head| (head, &url[scheme.len()..]))
+    });
+    let Some((scheme, rest)) = http else {
+        let shown = url.split(['?', '#']).next().unwrap_or_default();
+        return if shown.contains('@') {
+            MALFORMED.into()
+        } else {
+            shown.into()
+        };
     };
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let (authority, after) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    format!("{scheme}://{host}{path}")
+    let port = match host.rsplit_once(']') {
+        Some((_, tail)) => tail.strip_prefix(':'),
+        None => host.rsplit_once(':').map(|(_, port)| port),
+    };
+    if port.is_some_and(|port| !port.bytes().all(|byte| byte.is_ascii_digit())) {
+        return MALFORMED.into();
+    }
+    let path = after.split(['?', '#']).next().unwrap_or_default();
+    format!("{scheme}//{host}{path}")
 }
 
 /// Bloom's rule for a store key, applied as Bloom applies it: to the key
@@ -1251,12 +1277,31 @@ mod tests {
     #[test]
     fn the_call_log_leaves_out_a_url_s_userinfo_query_and_fragment() {
         let mut host = FakeHost::new();
-        let urls = [
-            "https://user:SECRET@api.example/price?apikey=SECRET#SECRET",
-            "https://SECRET@api.example/price#SECRET?apikey=SECRET",
-            "https://user:SECRET@api.example?apikey=SECRET",
+        let cases = [
+            (
+                "https://user:SECRET@api.example/price?apikey=SECRET#SECRET",
+                "https://api.example/price",
+            ),
+            (
+                "https://SECRET@api.example/price#SECRET?apikey=SECRET",
+                "https://api.example/price",
+            ),
+            (
+                "https://user:SECRET@api.example?apikey=SECRET",
+                "https://api.example",
+            ),
+            // A backslash is a slash to a URL parser.
+            (
+                r"https:\\user:SECRET@api.example/x",
+                "https://api.example/x",
+            ),
+            // A password that holds a `?` or `/` ends the authority early, at
+            // a port that is not a number.
+            ("https://user:SE?CRET@api.example/x", "<malformed URL>"),
+            ("https://user:SE/CRET@api.example/x", "<malformed URL>"),
+            ("user:SECRET@api.example/x", "<malformed URL>"),
         ];
-        for url in urls {
+        for (url, shown) in cases {
             let request = HttpRequest {
                 method: "GET".into(),
                 url: url.into(),
@@ -1266,22 +1311,34 @@ mod tests {
             let error = host.http_fetch(&request, 64).unwrap_err();
             let error = format!("{error:?}");
             assert!(!error.contains("SECRET"), "{error}");
+            assert!(!error.contains("CRET"), "{error}");
             // Replies match the whole URL, which the error does not show.
             assert!(
                 error.contains("whose whole URL a reply must match"),
                 "{error}"
             );
+            assert_eq!(
+                host.calls().last().unwrap(),
+                &format!("http_fetch GET {shown}")
+            );
         }
-        assert_eq!(
-            host.calls(),
-            [
-                "http_fetch GET https://api.example/price",
-                "http_fetch GET https://api.example/price",
-                "http_fetch GET https://api.example",
-            ]
-        );
         // The requests themselves are kept whole for assertions.
-        assert_eq!(host.http_requests()[0].url, urls[0]);
+        assert_eq!(host.http_requests()[0].url, cases[0].0);
+    }
+
+    #[test]
+    fn the_call_log_keeps_a_url_s_host_port_and_path() {
+        for (url, shown) in [
+            (
+                "https://api.example:8443/users/@me?x=1",
+                "https://api.example:8443/users/@me",
+            ),
+            ("https://u:p@[::1]:8080/x", "https://[::1]:8080/x"),
+            ("HTTP://api.example/x#y", "HTTP://api.example/x"),
+            ("/relative/path?x=1", "/relative/path"),
+        ] {
+            assert_eq!(logged_url(url), shown, "{url}");
+        }
     }
 
     #[test]

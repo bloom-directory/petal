@@ -743,8 +743,9 @@ pub mod sdk {
     /// and read responses.
     ///
     /// Keep secrets under `creds/`. [`store_del`] and [`store_list`] reach
-    /// the secret namespace only there, so a secret written under another
-    /// key can be read back but never deleted or listed.
+    /// the secret namespace only for `creds` and the keys under `creds/`, so
+    /// a secret written under another key can be read back but never deleted
+    /// or listed.
     pub fn store_get_secret(key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, SdkError> {
         within(store::get(SECRET_NS, key).host()?, max_bytes)
     }

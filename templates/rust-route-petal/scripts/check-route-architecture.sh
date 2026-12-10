@@ -10,29 +10,18 @@ cd "$ROOT"
 
 failed=0
 
-# `petal build` compiles hidden and ignored route files too, so search them as
-# grep does.
-if command -v rg >/dev/null 2>&1; then
-  search_lines() { rg --hidden --no-ignore -n -- "$@"; }
-  search_quiet() { rg --hidden --no-ignore -q -- "$@"; }
-  search_files() { rg --hidden --no-ignore -l -- "$@"; }
-else
-  search_lines() {
-    local pattern="$1"
-    shift
-    grep -R -n -E -- "$pattern" "$@"
-  }
-  search_quiet() {
-    local pattern="$1"
-    shift
-    grep -R -q -E -- "$pattern" "$@"
-  }
-  search_files() {
-    local pattern="$1"
-    shift
-    grep -R -l -E -- "$pattern" "$@"
-  }
-fi
+# Search every file `petal build` would read under the given paths: hidden,
+# ignored and symlinked ones included. A match is any output, because find's
+# status also counts the files that did not match.
+search() {
+  local flag="$1" pattern="$2" found
+  shift 2
+  found=$(find -L "$@" -type f -exec grep "$flag" -E -- "$pattern" {} +) || true
+  [[ -n "$found" ]] && printf '%s\n' "$found"
+}
+search_lines() { search -Hn "$@"; }
+search_files() { search -l "$@"; }
+search_quiet() { search -l "$@" >/dev/null; }
 
 # Shared crate code and route files must not define catch-all dispatchers that
 # many routes would route through. Each route file owns its behavior.

@@ -106,8 +106,8 @@ pub fn put_json_new_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
 /// [`crate::sdk::store_list`] there.
 ///
 /// `prefix` must be empty or end in `/`: without the `/`, `drafts` would
-/// also match `drafts2/…`. A prefix under `creds/` lists the secret
-/// namespace, as [`crate::sdk::store_list`] does.
+/// also match `drafts2/…`. The prefix `creds`, or one under `creds/`, lists
+/// the secret namespace, as [`crate::sdk::store_list`] does.
 ///
 /// `max_bytes` bounds the listing: the bytes of every key under `prefix`,
 /// before `suffix` and deeper keys are filtered out. A larger listing is a

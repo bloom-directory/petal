@@ -270,9 +270,9 @@ copy it from another Petal:
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
   records, secret ones at `creds` or under `creds/` included. Keep secrets
   under `creds/`: `store_del` and `store_list` reach the secret namespace only
-  there. The JSON helpers' errors never quote a stored value. Where you decode
-  stored bytes yourself, do the same: report the key and serde's line and
-  column, not serde's text, which can quote the value.
+  at `creds` and under `creds/`. The JSON helpers' errors never quote a stored
+  value. Where you decode stored bytes yourself, do the same: report the key
+  and serde's line and column, not serde's text, which can quote the value.
 - Chain: `eth_call(chain, to, data)`.
 - Amounts: `petal::units::{parse_units, format_units}`, on decimal strings.
 - Ids: `petal::validate_record_id` before an id reaches a store key or path.

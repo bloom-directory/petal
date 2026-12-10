@@ -159,9 +159,9 @@ Petal.
 - **Store.** `sdk::store_get_opt` reads a key and returns `None` when it is
   missing. `sdk::store_get_secret` reads what `store_put(key, value, true)`
   wrote; `store_get` finds a secret only at `creds` and under `creds/`. Keep
-  secrets under `creds/`: `store_del` and `store_list` reach the secret
-  namespace only
-  there, so a secret under another key cannot be deleted or listed.
+  secrets under `creds/`: `store_del` and `store_list` also reach the secret
+  namespace only there, so a secret under another key cannot be deleted or
+  listed.
   Deleting a missing key succeeds.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and

@@ -105,11 +105,12 @@
     `FakeHost`.
   - The scaffold's `scripts/check-route-architecture.sh` refuses a route
     file that calls `store_get_secret` or names the `creds` key or a key
-    under `creds/`, as it refuses the other secret-namespace accessors. With
-    `rg` installed it now searches hidden and ignored route files too, which
-    `petal build` compiles. A Petal keeps its own copy of the script, so add
-    `store_get_secret|"creds[/"]` to that check's pattern there, and
-    `--hidden --no-ignore` to its `rg` calls.
+    under `creds/`, as it refuses the other secret-namespace accessors. It
+    searches with `find -L` and `grep`, not `rg`, so it reads every route
+    file `petal build` compiles, hidden, ignored and symlinked ones included.
+    A Petal keeps its own copy of the script, so add
+    `store_get_secret|"creds[/"]` to that check's pattern there, and search
+    as this one does.
   - `PetalClaim::sign_request` and `batch_request` take the `&WalletAccount`
     Bloom resolved, `claim.sign_request(&account, …)`, so a claim cannot
     name another wallet by a mistyped string.
