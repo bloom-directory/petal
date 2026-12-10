@@ -55,19 +55,38 @@ grep -q "tag = \"v$version\"" route/Cargo.toml || {
 cargo test --quiet --manifest-path route/Cargo.toml
 grep -q "source = \"git+https://github.com/bloom-directory/petal?tag=v$version#" route/Cargo.lock
 bash scripts/check-route-architecture.sh
-# A route file that reads the secret namespace is refused.
-printf '%s\n' 'fn key() { let _ = petal::sdk::store_get_secret("agent/key", 64); }' \
-  >route/files/leak.rs
-if bash scripts/check-route-architecture.sh 2>"$tmp/architecture"; then
-  echo "test-scaffold: the architecture check accepted store_get_secret in a route file" >&2
-  exit 1
-fi
-grep -qF "must not reference secret-namespace accessors" "$tmp/architecture" || {
-  echo "test-scaffold: the architecture check refused the route file for another reason:" >&2
-  cat "$tmp/architecture" >&2
-  exit 1
-}
-rm route/files/leak.rs
+# A route file that reads the secret namespace is refused, through a secret
+# accessor, the `creds` key or a key under `creds/`, and wherever
+# `petal build` finds it: in a hidden directory, or through a symlink to a
+# file or a directory. Each case is the path under route/files, a `|`, then
+# either the file's source or, after `->`, what the path links to.
+mkdir route/files/.hidden "$tmp/elsewhere"
+printf '%s\n' 'fn key() { let _ = petal::read_store("creds", 64); }' >"$tmp/elsewhere/leak.rs"
+for leak in \
+  'leak.rs|fn key() { let _ = petal::sdk::store_get_secret("agent/key", 64); }' \
+  'leak.rs|fn key() { let _ = petal::read_store("creds/api.json", 64); }' \
+  'leak.rs|fn key() { let _ = petal::read_store("creds", 64); }' \
+  '.hidden/leak.rs|fn key() { let _ = petal::read_store("creds/api.json", 64); }' \
+  "linked.rs|->$tmp/elsewhere/leak.rs" \
+  "linked|->$tmp/elsewhere"; do
+  file="route/files/${leak%%|*}"
+  source="${leak#*|}"
+  case $source in
+    '->'*) ln -s "${source#->}" "$file" ;;
+    *) printf '%s\n' "$source" >"$file" ;;
+  esac
+  if bash scripts/check-route-architecture.sh 2>"$tmp/architecture"; then
+    echo "test-scaffold: the architecture check accepted a secret read in a route file: $leak" >&2
+    exit 1
+  fi
+  grep -qF "must not reference secret-namespace accessors" "$tmp/architecture" || {
+    echo "test-scaffold: the architecture check refused the route file for another reason:" >&2
+    cat "$tmp/architecture" >&2
+    exit 1
+  }
+  rm "$file"
+done
+rmdir route/files/.hidden
 scripts/build.sh >/dev/null
 scripts/petal.sh check >/dev/null
 test "$("$PETAL_TOOLS_DIR"/*/bin/petal --version)" = "petal $version"

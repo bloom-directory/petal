@@ -48,13 +48,6 @@ To upgrade, change the tag, run
 refresh this skill with `scripts/petal.sh skill --root .`. `petal build` and
 `petal check` warn while it is stale.
 
-Until `v0.2.0` is tagged, that tag does not exist. Install the CLI with
-`--rev <commit>`, a commit on the SDK repository's `master`, and in a new
-scaffold replace `tag = "v0.2.0"` in `route/Cargo.toml` with
-`rev = "<commit>"` and `@v0.2.0` in `.github/workflows/release.yml` with
-`@<commit>`. A Petal that already pins a commit keeps it until the tag
-exists.
-
 ## Resolve the product and trust contract
 
 WIT defines the portable component interface. Bloom's installer provenance,
@@ -275,11 +268,11 @@ copy it from another Petal:
 - Store: `store_get_opt` for a key that may be missing, `store_get_secret`
   for a value written with `secret = true`, and
   `petal::store::{get_json, put_json, put_json_new, list_names}` for JSON
-  records, secret ones under `creds/` included. Keep secrets under `creds/`:
-  `store_del` and `store_list` reach the secret namespace only there. The
-  JSON helpers' errors never quote a stored value. Where you decode stored
-  bytes yourself, do the same: report the key and serde's line and column,
-  not serde's text, which can quote the value.
+  records, secret ones at `creds` or under `creds/` included. Keep secrets
+  under `creds/`: `store_del` and `store_list` reach the secret namespace only
+  at `creds` and under `creds/`. The JSON helpers' errors never quote a stored
+  value. Where you decode stored bytes yourself, do the same: report the key
+  and serde's line and column, not serde's text, which can quote the value.
 - Chain: `eth_call(chain, to, data)`.
 - Amounts: `petal::units::{parse_units, format_units}`, on decimal strings.
 - Ids: `petal::validate_record_id` before an id reaches a store key or path.
@@ -407,11 +400,12 @@ hash with SHA-256; no EVM or Solana transaction or message format uses it) and
 
 Through `bloom vfs write` (and MCP), Bloom runs a route's `write` synchronously
 and returns its error to the caller; a successful write means the handler
-finished, nothing more. Through the mount, a component route that exports
-`write` runs as a detached command: the SDK's write specs set `write_async`,
-and Bloom also sets it at install. The writer sees success at once, and a
-failure reaches only Machine's log. Record the outcome in a readable file
-rather than relying on the write's return.
+finished, nothing more. Through the mount, the write runs once its whole
+payload has arrived, and a failure reaches the writer only as its code's
+errno, with no message (see
+[Read why Bloom refused a call](#read-why-bloom-refused-a-call)). Record an
+outcome the caller needs later, such as an order id or a pending approval, in
+a readable file rather than relying on the write's return.
 
 A guest VFS call can never reach another Petal or re-enter its own: every
 `petals/…` path is denied, and wallet paths are limited to the selected
@@ -484,8 +478,10 @@ boundary between the secret namespace and the readable VFS as a hard wall and
 add tests that confirm public routes and packaged artifacts contain no secret
 value. Read a secret with `host.store_get_secret`, in the route crate's
 shared code and never in a route file; the scaffold's
-`scripts/check-route-architecture.sh` refuses it there. `store_get` reads the
-secret namespace only for keys under `creds/`.
+`scripts/check-route-architecture.sh` refuses it there, and refuses a route
+file that names the `creds` key or a key under `creds/`, which are in the
+secret namespace too. `store_get` reads the secret namespace only for `creds`
+and the keys under `creds/`.
 
 ## Validate in layers
 
@@ -677,21 +673,32 @@ With the SDK's `host-error-detail` feature, `petal::sdk::describe_error(&err)`
 reads `invalid: <reason>` where `err.message()` reads only `invalid`. Call it
 straight after the failing call: the next host call replaces the reason.
 `petal::host_error(&err)` is the route error with that message and the code
-of Bloom's status. On
-the mount a route error is a bare EIO or EINVAL. Bloom keeps a failed write's
+of Bloom's status. On the mount a route error has no message and each code its
+own error: `-1` is ENOENT, `-2` EACCES, `-3` EINVAL and `-4` EIO. Reproduce
+with `bloom vfs cat` or `bloom vfs write`, which show the message of every
+code, `-2` included from Bloom v0.5.2. Bloom also keeps a failed write's
 message, with its `path` and `at_ms`, at `petals/<name>/last_error.json` until
-that path's next write succeeds; for a read, reproduce with `bloom vfs cat`.
-Machine drops the message of any `-2` response, as described below.
+that path's next write succeeds or another failed write replaces it. Machine
+holds that record in memory, with at most 4096 bytes of the message, so a
+restart clears it. It is one record per Petal, which anyone who can read
+`petals/<name>/` can read, whichever wallet the write was for, and Bloom logs
+route errors too. So keep anything private, such as a ceremony link, out of
+every route error message.
 
 ## Troubleshoot a bare `permission denied`
 
-Bloom drops the message of every denial. A route response with code `-2`
-(`RouteError::Denied`) reaches the caller only as `permission denied`: EACCES
-on the mount, JSON-RPC `-32007` through `bloom vfs`. The SDK reports a host
-denial as `SdkError::Host(HostStatus::Denied)`, and the route chooses the code:
-a route that maps it to `-2` gives a bare `permission denied`, while SDK
-helpers such as `petal::read_store` return `-4`, which reaches the caller as
-`backend: denied` (EIO on the mount). Work through the candidates:
+From Bloom v0.5.2, a route response with code `-2` (`RouteError::Denied`)
+reaches a `bloom vfs` caller as JSON-RPC `-32007` with
+`permission denied: <message>`, and the mount reports only EACCES. Bloom
+v0.5.1 and earlier dropped the message through `bloom vfs` too. On v0.5.2, a
+bare `permission denied` through `bloom vfs` comes from a `-2` with an empty
+message or from a refusal Bloom makes itself, such as a refused route shape.
+The SDK reports a host denial as `SdkError::Host(HostStatus::Denied)`, and the
+route chooses the code: `petal::host_error` gives `-2` with the message
+`denied`, or `denied: <reason>` with `host-error-detail`, while SDK helpers
+such as `petal::read_store` return `-4`, which reaches the caller as
+`backend: denied`, followed by Bloom's reason with `host-error-detail` (EIO on
+the mount). Work through the candidates:
 
 - **Route shape.** A `[wallet]` not immediately followed by `[index]`, an
   `[index]` not immediately preceded by `[wallet]`, or a suffixed capture such
@@ -706,11 +713,12 @@ helpers such as `petal::read_store` return `-4`, which reaches the caller as
   signature, the owner-only `/petal-signing-requests/<id>.json` carries the
   `ceremony_url`; when the wallet policy must first allow the package hash, the
   id names that policy update instead. It becomes `permission denied` only when
-  the route returns `-2` for it, and then its message is lost, so record the
-  pending state in a readable file. After the owner approves, retry the exact
-  same write. A retry that changes the payload or the claim, including the
-  claim's nonce or effects, is a new request with its own approval. A retry
-  that keeps the claim but changes its `action` or `advisory` is refused
+  the route returns `-2` for it. The mount and Bloom before v0.5.2 then show no
+  message, so record the pending state in a readable file.
+  After the owner approves, retry the exact same write. A retry that changes
+  the payload or the claim, including the claim's nonce or effects, is a new
+  request with its own approval. A retry that keeps the claim but changes its
+  `action` or `advisory` is refused
   (`exact signing retry differs from its persisted operation identity`). A
   retry while the owner's ceremony is still open reports the same pending
   request again. With the exact selector, once the ceremony ends without
@@ -760,13 +768,13 @@ helpers such as `petal::read_store` return `-4`, which reaches the caller as
   mismatch, `put_new` on an existing key, a VFS path outside the selected
   account or under `petals/`, and a chain method outside the read allowlist are
   denied without a log line.
-- **Mounted writes.** Through the mount, a write to a route runs
-  asynchronously: the writer sees success, and a failure reaches Machine's log
-  only at WARN as `mount.adapter.async_command_outcome_deferred`. Reproduce with
-  `bloom vfs write` to see the error. A write to a route without a write
-  handler fails the mount's access check with EACCES before the route runs;
-  through `bloom vfs` it is `invalid: mode unsupported`. A refused route shape
-  fails at once on the mount too, because its lookup is denied.
+- **Mounted writes.** Through the mount, a failed write to a route returns its
+  code's errno with no message, so a `-2` is a bare EACCES. Read the message
+  from `petals/<name>/last_error.json`, or reproduce with `bloom vfs write`.
+  A write to a route without a write handler fails the mount's access check
+  with EACCES before the route runs; through `bloom vfs` it is
+  `invalid: mode unsupported`. A refused route shape fails on the mount before
+  any write, because its lookup is denied.
 
 Machine's log is the place to look:
 

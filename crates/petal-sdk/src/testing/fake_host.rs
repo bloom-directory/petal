@@ -118,6 +118,10 @@ const HOST_CALLS: &[&str] = &[
 ///   in [`FakeHost::on_chain`].
 /// - Which VFS paths a read, write or list may reach. Bloom refuses another
 ///   account's or wallet's files, and any Petal's.
+/// - How Bloom answers a missing file. `FakeHost` answers any path a test
+///   did not seed as `not found`. Bloom answers a leaf its wallet projection
+///   does not define, such as `wallets/<wallet>/<n>/no-such-leaf`, as
+///   `invalid`, so [`crate::host_error`] gives `-3` there, not `-1`.
 /// - That signing, staging and the outbox calls are for the dispatch's own
 ///   wallet, from a route Bloom trusts.
 /// - That Bloom keeps one store per account, beside the keys the manifest
@@ -366,7 +370,12 @@ impl FakeHost {
     /// what it addressed: `"store_put drafts/alice/7.json"`,
     /// `"http_fetch GET https://api.example/price"`,
     /// `"chain_read base eth_call"`, `"sign_payload alice transfer.send"`,
-    /// `"tx_stage alice base 0x…"`. Values are never logged.
+    /// `"tx_stage alice base 0x…"`. Stored values, request bodies and headers
+    /// are never logged. A URL is logged without its userinfo, query string
+    /// or fragment, which may carry a key, but with its whole path, so a key
+    /// an API takes in the path is in the log. A URL with an `@` that cannot
+    /// be split as a URL parser would split it is logged as
+    /// `<malformed URL>`.
     pub fn calls(&self) -> &[String] {
         &self.calls
     }
@@ -391,23 +400,29 @@ impl FakeHost {
         &self.http_requests
     }
 
-    /// The key requests made, in order, as the canonical JSON sent, failed
-    /// ones included.
+    /// The key requests that passed the SDK's own checks and reached the
+    /// host, in order, as the canonical JSON sent, those the host failed
+    /// included.
     pub fn key_requests(&self) -> &[Vec<u8>] {
         &self.key_requests
     }
 
-    /// The single-payload sign requests made, in order, failed ones included.
+    /// The single-payload sign requests that passed the SDK's own checks and
+    /// reached the host, in order, those the host failed included. A request
+    /// the SDK refuses first, such as a message without a `MessageReview`, is
+    /// not recorded; Bloom never sees it either.
     pub fn sign_requests(&self) -> &[PayloadSignRequest] {
         &self.sign_requests
     }
 
-    /// The batch sign requests made, in order, failed ones included.
+    /// The batch sign requests that passed the SDK's own checks and reached
+    /// the host, in order, those the host failed included.
     pub fn batch_sign_requests(&self) -> &[PayloadBatchSignRequest] {
         &self.batch_sign_requests
     }
 
-    /// The transactions sent to be staged, in order, failed ones included.
+    /// The transactions that passed the SDK's own checks and reached the
+    /// host to be staged, in order, those the host failed included.
     pub fn staged(&self) -> &[EvmTransaction] {
         &self.staged
     }
@@ -525,6 +540,44 @@ fn too_large(needed: usize) -> SdkError {
     SdkError::Host(HostStatus::BufferTooSmall { needed })
 }
 
+/// `url` as the call log shows it, without its userinfo, query string or
+/// fragment, any of which may carry a key. An `http` or `https` URL is split
+/// as a URL parser splits it: the authority ends at the first `/`, `\`, `?`
+/// or `#` after the scheme, and its userinfo at the authority's last `@`. A
+/// URL that cannot be split that way and holds an `@`, such as one whose port
+/// is not a number because a password holds one of those characters, is
+/// shown as `<malformed URL>`.
+fn logged_url(url: &str) -> String {
+    const MALFORMED: &str = "<malformed URL>";
+    let http = ["https:", "http:"].into_iter().find_map(|scheme| {
+        url.get(..scheme.len())
+            .filter(|head| head.eq_ignore_ascii_case(scheme))
+            .map(|head| (head, &url[scheme.len()..]))
+    });
+    let Some((scheme, rest)) = http else {
+        let shown = url.split(['?', '#']).next().unwrap_or_default();
+        return if shown.contains('@') {
+            MALFORMED.into()
+        } else {
+            shown.into()
+        };
+    };
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let (authority, after) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let port = match host.rsplit_once(']') {
+        Some((_, tail)) => tail.strip_prefix(':'),
+        None => host.rsplit_once(':').map(|(_, port)| port),
+    };
+    if port.is_some_and(|port| !port.bytes().all(|byte| byte.is_ascii_digit())) {
+        return MALFORMED.into();
+    }
+    let path = after.split(['?', '#']).next().unwrap_or_default();
+    format!("{scheme}//{host}{path}")
+}
+
 /// Bloom's rule for a store key, applied as Bloom applies it: to the key
 /// under its namespace. `Err` is the message Bloom sends. Keep this in step
 /// with `validate_key` in Bloom's `crates/bloom-petals/src/private_store.rs`.
@@ -557,7 +610,10 @@ impl Host for FakeHost {
         req: &HttpRequest,
         max_bytes: usize,
     ) -> Result<HttpResponse, SdkError> {
-        let detail = format!("{} {}", req.method, req.url);
+        // The log and the "no reply" error leave out what may carry a key;
+        // `http_requests` keeps the request whole.
+        let shown = logged_url(&req.url);
+        let detail = format!("{} {shown}", req.method);
         self.http_requests.push(req.clone());
         self.call("http_fetch", &detail)?;
         let scripted = self
@@ -565,7 +621,14 @@ impl Host for FakeHost {
             .get_mut(&(req.method.clone(), req.url.clone()))
             .and_then(VecDeque::pop_front)
             .or_else(|| self.http_handler.as_mut().and_then(|handler| handler(req)));
-        let response = reply(scripted, &format!("http_fetch {detail}"))?;
+        // A reply is scripted for the whole URL, so say so when part of it is
+        // not shown: a reply for another query looks scripted here.
+        let call = if shown == req.url {
+            format!("http_fetch {detail}")
+        } else {
+            format!("http_fetch {detail}, whose whole URL a reply must match")
+        };
+        let response = reply(scripted, &call)?;
         if response.body.len() > max_bytes {
             return Err(too_large(response.body.len()));
         }
@@ -1212,6 +1275,91 @@ mod tests {
     }
 
     #[test]
+    fn the_call_log_leaves_out_a_url_s_userinfo_query_and_fragment() {
+        let mut host = FakeHost::new();
+        let cases = [
+            (
+                "https://user:SECRET@api.example/price?apikey=SECRET#SECRET",
+                "https://api.example/price",
+            ),
+            (
+                "https://SECRET@api.example/price#SECRET?apikey=SECRET",
+                "https://api.example/price",
+            ),
+            (
+                "https://user:SECRET@api.example?apikey=SECRET",
+                "https://api.example",
+            ),
+            // A backslash is a slash to a URL parser.
+            (
+                r"https:\\user:SECRET@api.example/x",
+                "https://api.example/x",
+            ),
+            // A password that holds a `?` or `/` ends the authority early, at
+            // a port that is not a number.
+            ("https://user:SE?CRET@api.example/x", "<malformed URL>"),
+            ("https://user:SE/CRET@api.example/x", "<malformed URL>"),
+            ("user:SECRET@api.example/x", "<malformed URL>"),
+        ];
+        for (url, shown) in cases {
+            let request = HttpRequest {
+                method: "GET".into(),
+                url: url.into(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            };
+            let error = host.http_fetch(&request, 64).unwrap_err();
+            let error = format!("{error:?}");
+            assert!(!error.contains("SECRET"), "{error}");
+            assert!(!error.contains("CRET"), "{error}");
+            // Replies match the whole URL, which the error does not show.
+            assert!(
+                error.contains("whose whole URL a reply must match"),
+                "{error}"
+            );
+            assert_eq!(
+                host.calls().last().unwrap(),
+                &format!("http_fetch GET {shown}")
+            );
+        }
+        // The requests themselves are kept whole for assertions.
+        assert_eq!(host.http_requests()[0].url, cases[0].0);
+    }
+
+    #[test]
+    fn the_call_log_keeps_a_url_s_host_port_and_path() {
+        for (url, shown) in [
+            (
+                "https://api.example:8443/users/@me?x=1",
+                "https://api.example:8443/users/@me",
+            ),
+            ("https://u:p@[::1]:8080/x", "https://[::1]:8080/x"),
+            ("HTTP://api.example/x#y", "HTTP://api.example/x"),
+            ("/relative/path?x=1", "/relative/path"),
+        ] {
+            assert_eq!(logged_url(url), shown, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_url_shown_whole_has_no_note_about_matching_it() {
+        let mut host = FakeHost::new();
+        let request = HttpRequest {
+            method: "GET".into(),
+            url: "https://api.example/price".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        let error = host.http_fetch(&request, 64).unwrap_err();
+        assert_eq!(
+            error,
+            SdkError::Message(
+                "FakeHost: no reply scripted for http_fetch GET https://api.example/price".into()
+            )
+        );
+    }
+
+    #[test]
     fn eth_call_sends_bloom_s_shape_and_decodes_the_answer() {
         use std::{cell::RefCell, rc::Rc};
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -1241,14 +1389,17 @@ mod tests {
     fn eth_call_refuses_a_bad_address_and_a_result_that_is_not_hex() {
         let mut host = FakeHost::new();
         let token = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+        let long = "x".repeat(100_000);
         for to in [
             "",
             "1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
             " 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
             "vitalik.eth",
+            &long,
         ] {
-            assert!(
-                matches!(host.eth_call("base", to, &[]), Err(SdkError::Message(message)) if message.contains("not an EVM address")),
+            assert_eq!(
+                host.eth_call("base", to, &[]).unwrap_err(),
+                SdkError::Message("eth_call: `to` is not an EVM address".into()),
                 "{to:?}"
             );
         }

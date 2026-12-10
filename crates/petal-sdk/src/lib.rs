@@ -682,9 +682,10 @@ pub mod sdk {
     pub(crate) fn eth_call_params(to: &str, data: &[u8]) -> Result<String, SdkError> {
         if super::parse_evm_address(to.as_bytes()).ok().as_deref() != Some(to) {
             clear_host_reason();
-            return Err(SdkError::Message(format!(
-                "eth_call: {to:?} is not an EVM address"
-            )));
+            // `to` is not quoted: it may be long, or a value from the store.
+            return Err(SdkError::Message(
+                "eth_call: `to` is not an EVM address".into(),
+            ));
         }
         let hex = format!("0x{}", crate::claim::to_hex(data));
         Ok(serde_json::json!([{ "to": to, "data": hex }, "latest"]).to_string())
@@ -721,9 +722,9 @@ pub mod sdk {
     /// Read a state key. A missing key is `HostStatus::NotFound`; use
     /// [`store_get_opt`] where "no record yet" is an ordinary answer.
     ///
-    /// This reads the secret namespace only for keys under `creds/`. Read
-    /// anything else written with `store_put(key, value, true)` through
-    /// [`store_get_secret`].
+    /// This reads the secret namespace only for `creds` and the keys under
+    /// `creds/`. Read anything else written with
+    /// `store_put(key, value, true)` through [`store_get_secret`].
     pub fn store_get(key: &str, max_bytes: usize) -> Result<Vec<u8>, SdkError> {
         store_get_opt(key, max_bytes)?.ok_or(SdkError::Host(HostStatus::NotFound))
     }
@@ -742,8 +743,9 @@ pub mod sdk {
     /// and read responses.
     ///
     /// Keep secrets under `creds/`. [`store_del`] and [`store_list`] reach
-    /// the secret namespace only there, so a secret written under another
-    /// key can be read back but never deleted or listed.
+    /// the secret namespace only for `creds` and the keys under `creds/`, so
+    /// a secret written under another key can be read back but never deleted
+    /// or listed.
     pub fn store_get_secret(key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, SdkError> {
         within(store::get(SECRET_NS, key).host()?, max_bytes)
     }
@@ -769,11 +771,17 @@ pub mod sdk {
         store::put_new(namespace, key, value, namespace == SECRET_NS).host()
     }
 
+    /// Delete `key`. Deleting a key that is not there succeeds, as it does in
+    /// Bloom, so a route that removes a record that may already be gone needs
+    /// no `NotFound` case.
     pub fn store_del(key: &str) -> Result<(), SdkError> {
         let namespace = namespace_for_key(key, false);
         store::delete(namespace, key).host()
     }
 
+    /// Delete `key` only while it holds `expected`. A missing key is
+    /// `HostStatus::NotFound`, and a key holding another value is
+    /// `HostStatus::Denied`, Bloom's `store key value changed`.
     pub fn store_del_if_value(key: &str, expected: &[u8]) -> Result<(), SdkError> {
         let namespace = namespace_for_key(key, false);
         store::delete_if_value(namespace, key, expected).host()
@@ -1942,8 +1950,13 @@ pub fn not_found(message: impl Into<String>) -> DispatchResponse {
     error(-1, message)
 }
 
-/// `-2`: the caller may not do this. Machine drops the message of a `-2`
-/// response, so the caller sees a bare "permission denied".
+/// `-2`: the caller may not do this. From Bloom v0.5.2, `bloom vfs` reports
+/// the message as `permission denied: <message>`; the mount reports only
+/// EACCES, and earlier releases dropped the message. Bloom also keeps a failed
+/// write's message, this one included, in `petals/<name>/last_error.json`:
+/// one record per Petal, which anyone who can read `petals/<name>/` can read,
+/// whichever wallet the write was for, and Bloom logs it. Keep anything
+/// private, such as a ceremony link, out of it.
 pub fn denied(message: impl Into<String>) -> DispatchResponse {
     error(-2, message)
 }

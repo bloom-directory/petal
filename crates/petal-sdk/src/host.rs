@@ -23,6 +23,13 @@ use crate::{
 /// An implementation supplies the calls that reach Bloom. The methods with a
 /// body are built from those, so a test host answers them the way the SDK
 /// does.
+///
+/// A later 0.x release adds a method here only with a default body, so a
+/// Petal's own `impl Host` keeps building, and only in a form that keeps
+/// `Host` usable as `dyn Host`, as the `_with` helpers take it. Where the
+/// default cannot make the call, it returns an [`SdkError::Message`] that
+/// names the method. Removing a method or changing its signature is a
+/// breaking release.
 pub trait Host {
     fn http_fetch(&mut self, req: &HttpRequest, max_bytes: usize)
     -> Result<HttpResponse, SdkError>;
@@ -91,8 +98,10 @@ pub trait Host {
 
     fn store_put_new(&mut self, key: &str, value: &[u8], secret: bool) -> Result<(), SdkError>;
 
+    /// See [`sdk::store_del`]: deleting a missing key succeeds.
     fn store_del(&mut self, key: &str) -> Result<(), SdkError>;
 
+    /// See [`sdk::store_del_if_value`].
     fn store_del_if_value(&mut self, key: &str, expected: &[u8]) -> Result<(), SdkError>;
 
     fn store_list(&mut self, prefix: &str, max_bytes: usize) -> Result<Vec<String>, SdkError>;

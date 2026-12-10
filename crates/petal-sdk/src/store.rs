@@ -4,9 +4,9 @@
 //! `get_json_with(&mut host, key, …)` takes the [`Host`] the caller already
 //! holds, so the code around it runs in a test.
 //!
-//! A key under `creds/` is in the secret namespace, as for
-//! [`crate::sdk::store_get`] and [`crate::sdk::store_put`]; every other key
-//! is state.
+//! The key `creds` and every key under `creds/` are in the secret namespace,
+//! as for [`crate::sdk::store_get`] and [`crate::sdk::store_put`]; every
+//! other key is state.
 //!
 //! A record that cannot be decoded or encoded is a `-4` that names the key
 //! and, for a decode, where the JSON failed. It never carries serde's own
@@ -66,9 +66,11 @@ pub fn put_json_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
 /// Encode `value` and store it at `key` only if the key is free.
 ///
 /// Bloom answers a taken key with `denied: store key already exists`, so that
-/// is a `-2` here like any other refusal, and Machine shows the caller a bare
-/// "permission denied". A route that should say "that id is taken" calls
-/// [`Host::store_put_new`] and matches `HostStatus::Denied` itself.
+/// is a `-2` here like any other refusal, with the message [`host_error`]
+/// gives it. From Bloom v0.5.2, `bloom vfs` shows that message after
+/// `permission denied: `; the mount reports only EACCES. A route that should
+/// say "that id is taken" calls [`Host::store_put_new`] and matches
+/// `HostStatus::Denied` itself.
 pub fn put_json_new<T: serde::Serialize + ?Sized>(
     key: &str,
     value: &T,
@@ -90,14 +92,22 @@ pub fn put_json_new_with<H: Host + ?Sized, T: serde::Serialize + ?Sized>(
 /// sorted.
 ///
 /// `list_names("drafts/", ".json", max_bytes)` turns the key `drafts/7.json`
-/// into `7`. It leaves out keys that do not end in `suffix`, keys in a
-/// deeper directory such as `drafts/7/plan.json`, and any name that is not a
-/// safe path segment, so every name can be listed as a directory entry. Pass
-/// `""` to keep whole names.
+/// into `7`. It leaves out keys that do not end in `suffix`, keys whose name
+/// still holds a `/` once `suffix` is removed, such as `drafts/7/plan.json`
+/// here, and any name that is not a safe path segment, so every name can be
+/// listed as a directory entry. Pass `""` to keep whole names.
+///
+/// `suffix` may hold a `/`: `list_names("drafts/", "/plan.json", max_bytes)`
+/// turns `drafts/7/plan.json` into `7`, so it lists the directories that hold
+/// that file.
+///
+/// It drops the names it leaves out without an error, so it does not suit a
+/// count that must include every record, such as a spending total; use
+/// [`crate::sdk::store_list`] there.
 ///
 /// `prefix` must be empty or end in `/`: without the `/`, `drafts` would
-/// also match `drafts2/…`. A prefix under `creds/` lists the secret
-/// namespace, as [`crate::sdk::store_list`] does.
+/// also match `drafts2/…`. The prefix `creds`, or one under `creds/`, lists
+/// the secret namespace, as [`crate::sdk::store_list`] does.
 ///
 /// `max_bytes` bounds the listing: the bytes of every key under `prefix`,
 /// before `suffix` and deeper keys are filtered out. A larger listing is a
@@ -316,6 +326,11 @@ mod tests {
         assert_eq!(
             list_names_with(&mut host, "drafts/alice/", "", 1024).unwrap(),
             ["12.json", "7.json", "notes.txt"]
+        );
+        // A suffix with a `/` lists the directories that hold that file.
+        assert_eq!(
+            list_names_with(&mut host, "drafts/alice/", "/plan.json", 1024).unwrap(),
+            ["7"]
         );
         assert!(
             list_names_with(&mut host, "drafts/carol/", ".json", 1024)

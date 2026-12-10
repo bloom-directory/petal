@@ -54,25 +54,6 @@ cargo update --manifest-path route/Cargo.toml -p bloom-petal-sdk
 scripts/petal.sh skill --root .
 ```
 
-### Until 0.2.0 is tagged
-
-Version 0.2.0 is on `master` and has no tag yet, so the commands above cannot
-find `v0.2.0`. Until the tag exists, use a `master` commit in its place:
-
-1. Find the commit, and install the CLI from it:
-
-   ```sh
-   git ls-remote https://github.com/bloom-directory/petal refs/heads/master
-   cargo install --locked --git https://github.com/bloom-directory/petal --rev <commit> bloom-petal-cli
-   ```
-
-2. After `petal new`, replace `tag = "v0.2.0"` in `route/Cargo.toml` with
-   `rev = "<commit>"`, all 40 characters, and `@v0.2.0` in
-   `.github/workflows/release.yml` with `@<commit>`.
-
-The rest works as described above. To move to a later commit, change both and
-run the upgrade commands. When the tag exists, change both back to it.
-
 A packaged Bloom builds, installs and runs any Petal, but signs and derives
 keys only for the Petals its installer catalogs.
 
@@ -145,11 +126,15 @@ distinct synthetic refusals through the actual Machine VM. It grants no signing
 authority. The existing CI workflow exposes this check through manual dispatch
 with one full `machine_ref`; ordinary CI also builds the opted-in component.
 
-Current Machine converts a route's -2 response to message-less PermissionDenied,
-so an agent using IPC still sees only "permission denied". The address helper
-and conformance fixture use -2 for denials; VM-level evidence does not prove
-IPC propagation. Machine's owner must confirm which exact-signing explanations
-are safe to expose before a consumer routes them through another error code.
+From [Bloom #546](https://github.com/bloom-directory/bloom/pull/546), released
+in Bloom v0.5.2, Machine passes a route's -2 message to an agent using IPC as
+`permission denied: <message>`; the mount still reports only EACCES. Earlier
+releases dropped it. The address helper and conformance fixture use -2 for
+denials, so with the feature the host's reason they append reaches that agent.
+Bloom also keeps a failed write's message in `petals/<name>/last_error.json`,
+one record per Petal that anyone who can read `petals/<name>/` can read, and
+logs route errors. Keep anything private, such as a ceremony link, out of
+every route error message.
 
 ## Shared helpers
 
@@ -173,23 +158,31 @@ Petal.
   such errors yourself where that would mislead, as on a chain read.
 - **Store.** `sdk::store_get_opt` reads a key and returns `None` when it is
   missing. `sdk::store_get_secret` reads what `store_put(key, value, true)`
-  wrote; `store_get` finds a secret only under `creds/`. Keep secrets under
-  `creds/`: `store_del` and `store_list` reach the secret namespace only
-  there, so a secret under another key cannot be deleted or listed.
+  wrote; `store_get` finds a secret only at `creds` and under `creds/`. Keep
+  secrets under `creds/`: `store_del` and `store_list` also reach the secret
+  namespace only there, so a secret under another key cannot be deleted or
+  listed.
+  Deleting a missing key succeeds.
   `petal::store::get_json`, `put_json` and `put_json_new` read and write a
   JSON record and return route errors, and
   `list_names(prefix, suffix, max_bytes)` lists the records directly under
-  a prefix. `max_bytes` counts every key under the prefix at any depth, and
-  a larger listing is a `-4`, not a shorter list. A key under `creds/` is a
+  a prefix; a `suffix` such as `/order.json` lists the directories that hold
+  that file. It skips names that are not safe path segments, so a total
+  that must count every record uses `store_list`. `max_bytes` counts every
+  key under the prefix at any depth, and a larger listing is a `-4`, not a
+  shorter list. The key `creds`, and every key under `creds/`, is a
   secret record, as for `store_get`. A record that does not decode is a
   `-4` that names the key and the line and column, never serde's text,
   which can quote a stored value.
 - **`sdk::eth_call(chain, to, data)`** calls a contract at the latest block,
   with `to` and `data` only, and returns the bytes the contract returned.
+  Map its failures yourself, not with `host_error`: a revert reason or an
+  RPC node's text that says `not found`, `denied`, `permission` or `invalid`
+  is classified as that status, and its text is lost.
 - **`petal::units::parse_units` and `format_units`** convert between an
   amount such as `"1.5"` and base units such as `"1500000"`, as decimal
   strings, for any `uint256`. `parse_units` refuses an amount finer than the
-  token's decimals; it never rounds.
+  token's decimals; it never rounds. Neither quotes the amount in an error.
 - **`petal::validate_record_id`** checks an id that names a stored record,
   such as a draft, before it goes into a store key or a path.
 - **`PetalClaim::sign_request` and `batch_request`** take the
@@ -389,19 +382,44 @@ uses them pins nothing else. A Petal's own install scripts and an explicit
 `petal-tooling-ref` are not checked against the commit; keep them equal or
 remove them.
 
+Between releases `master` keeps the last release's version, so a Petal that
+pins a `master` commit passes the check with that release's CLI, and when the
+versions differ the check's advice names the release tag, not the commit.
+Build such a Petal through the scaffold's scripts, which install the CLI from
+its commit. A Petal that pinned a `master` commit before `v0.2.0` was tagged
+reports 0.2.0 too: pin `tag = "v0.2.0"` in `route/Cargo.toml` and `@v0.2.0` in
+`.github/workflows/release.yml`, as `petal new` writes, then run the
+`cargo update` above.
+
 ## Releasing the SDK
 
-The workspace version is the release: bump it in `Cargo.toml`, merge, then
-tag that commit `v<version>`. The release workflow refuses a tag that does not
-match the version, because `petal new` writes `v<CLI version>`. A released tag
-is immutable: Petal lockfiles record the commit it named, and Petals' release
-workflows may reference it. Protect `v*` tags against updates and deletion
-with a repository ruleset.
+The workspace version is the release. In the release's own pull request:
 
-Version 0.2.0 is on `master` without a tag while Petals move to it by commit.
-Until it is tagged, every `master` commit at 0.2.0 passes the CLI's version
-check as the same SDK. Tag a commit at 0.2.0, then move `master` to the next
-version in the next commit.
+1. Bump the version everywhere it appears: `version` under `[package]` and
+   `[workspace.package]` in the root `Cargo.toml`, the `=` pins on the
+   contract and builder in `crates/petal-builder/Cargo.toml` and
+   `crates/petal-cli/Cargo.toml`, and `metadata.version` in the skill, which
+   a test checks.
+2. Refresh both lockfiles:
+   ```sh
+   cargo update --workspace
+   cargo update --manifest-path fixtures/conformance-route/Cargo.toml -p bloom-petal-sdk
+   ```
+3. Rename the CHANGELOG's `## Unreleased` to `## <version>`.
+
+Merge, then tag that commit `v<version>` at once: until the tag exists,
+`petal new` from `master` writes a tag that is not there. The release workflow
+refuses a tag that does not match the version, because `petal new` writes
+`v<CLI version>`. A released tag is immutable: Petal lockfiles record the
+commit it named, and Petals' release workflows may reference it. Protect `v*`
+tags against updates and deletion with a repository ruleset. The next change
+after the release opens a new `## Unreleased`.
+
+Between releases `master` keeps the last release's version, so `petal new`
+from `master` pins a tag that exists. The CLI's version check then cannot tell
+a `master` build from the release: install the CLI by its tag, and build a
+Petal pinned to a `master` commit as [Pinning the SDK](#pinning-the-sdk)
+says.
 
 ## Packaging a Petal
 
