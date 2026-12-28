@@ -4133,7 +4133,7 @@ pub mod bloom {
                     };
                     let ptr9 = ret_area.0.as_mut_ptr().cast::<u8>();
                     #[cfg(target_arch = "wasm32")]
-                    #[link(wasm_import_module = "bloom:tx/outbox@0.1.0")]
+                    #[link(wasm_import_module = "bloom:tx/outbox@0.2.0")]
                     unsafe extern "C" {
                         #[link_name = "stage"]
                         fn wit_import10(_: *mut u8, _: *mut u8);
@@ -4260,7 +4260,7 @@ pub mod bloom {
                     let len2 = vec2.len();
                     let ptr3 = ret_area.0.as_mut_ptr().cast::<u8>();
                     #[cfg(target_arch = "wasm32")]
-                    #[link(wasm_import_module = "bloom:tx/outbox@0.1.0")]
+                    #[link(wasm_import_module = "bloom:tx/outbox@0.2.0")]
                     unsafe extern "C" {
                         #[link_name = "confirm"]
                         fn wit_import4(
@@ -4417,7 +4417,7 @@ pub mod bloom {
                     let len2 = vec2.len();
                     let ptr3 = ret_area.0.as_mut_ptr().cast::<u8>();
                     #[cfg(target_arch = "wasm32")]
-                    #[link(wasm_import_module = "bloom:tx/outbox@0.1.0")]
+                    #[link(wasm_import_module = "bloom:tx/outbox@0.2.0")]
                     unsafe extern "C" {
                         #[link_name = "inspect"]
                         fn wit_import4(
@@ -5242,7 +5242,7 @@ tes\x07tx-hash\x01\x0creceipt-json\x01\x04\0\x0ainspection\x03\0\x09\x01j\x01\x0
 \x01s\x01@\x01\x02tx\x03\0\x0b\x04\0\x05stage\x01\x0c\x01@\x04\x06wallets\x05cha\
 ins\x09outbox-ids\x14acknowledge-warnings\x7f\0\x0b\x04\0\x07confirm\x01\x0d\x01\
 j\x01\x0a\x01s\x01@\x03\x06wallets\x05chains\x09outbox-ids\0\x0e\x04\0\x07inspec\
-t\x01\x0f\x03\0\x15bloom:tx/outbox@0.1.0\x05\x04\x01B\x07\x01r\x03\x05chains\x06\
+t\x01\x0f\x03\0\x15bloom:tx/outbox@0.2.0\x05\x04\x01B\x07\x01r\x03\x05chains\x06\
 methods\x0bparams-jsons\x04\0\x07request\x03\0\0\x01r\x01\x0bresult-jsons\x04\0\x08\
 response\x03\0\x02\x01j\x01\x03\x01s\x01@\x01\x03req\x01\0\x04\x04\0\x04call\x01\
 \x05\x03\0\x16bloom:chain/read@0.1.0\x05\x05\x01B\x14\x01m\x03\x03dir\x04file\x07\
@@ -5323,7 +5323,7 @@ mds\x08approval\x06\x04\0\x12staged-transaction\x03\0\x07\x01r\x04\x09outbox-ids
 \x01\x08\x01s\x01@\x01\x02tx\x03\0\x0b\x04\0\x05stage\x01\x0c\x01@\x04\x06wallet\
 s\x05chains\x09outbox-ids\x14acknowledge-warnings\x7f\0\x0b\x04\0\x07confirm\x01\
 \x0d\x01j\x01\x0a\x01s\x01@\x03\x06wallets\x05chains\x09outbox-ids\0\x0e\x04\0\x07\
-inspect\x01\x0f\x03\0\x15bloom:tx/outbox@0.1.0\x05\x04\x01B\x07\x01r\x03\x05chai\
+inspect\x01\x0f\x03\0\x15bloom:tx/outbox@0.2.0\x05\x04\x01B\x07\x01r\x03\x05chai\
 ns\x06methods\x0bparams-jsons\x04\0\x07request\x03\0\0\x01r\x01\x0bresult-jsons\x04\
 \0\x08response\x03\0\x02\x01j\x01\x03\x01s\x01@\x01\x03req\x01\0\x04\x04\0\x04ca\
 ll\x01\x05\x03\0\x16bloom:chain/read@0.1.0\x05\x05\x01B\x14\x01m\x03\x03dir\x04f\

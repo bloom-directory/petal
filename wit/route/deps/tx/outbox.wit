@@ -1,4 +1,4 @@
-package bloom:tx@0.1.0;
+package bloom:tx@0.2.0;
 
 interface outbox {
   record evm-transaction {

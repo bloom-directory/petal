@@ -1380,7 +1380,8 @@ macro_rules! route_file {
 
             fn lookup(ctx: $crate::RawCtx) -> Result<$crate::Entry, $crate::RouteError> {
                 let ctx = $crate::Ctx::bind::<crate::__PetalRouteIdentity>(ctx);
-                $crate::framework_lookup(&ctx, $spec)
+                let read = $read;
+                $crate::framework_writable_lookup(&ctx, $spec, read)
             }
 
             fn list(_ctx: $crate::RawCtx) -> Result<Vec<$crate::Entry>, $crate::RouteError> {
@@ -1592,6 +1593,31 @@ pub fn framework_metadata(ctx: &Ctx, spec: RouteSpec) -> Result<RouteMeta, Route
 pub fn framework_lookup(ctx: &Ctx, spec: RouteSpec) -> Result<Entry, RouteError> {
     let relative = route_relative(ctx);
     Ok(framework_entry(entry_name(&relative), spec.kind))
+}
+
+pub fn framework_writable_lookup<F>(
+    ctx: &Ctx,
+    spec: RouteSpec,
+    read: F,
+) -> Result<Entry, RouteError>
+where
+    F: FnOnce(&Ctx) -> DispatchResponse,
+{
+    let relative = route_relative(ctx);
+    let mut entry = framework_entry(entry_name(&relative), spec.kind);
+    let is_parameterized = !ctx.identity_params.is_empty() || !ctx.params.is_empty();
+    if spec.kind == RouteFileKind::WritableFile && !spec.side_effecting_read && is_parameterized {
+        match read(ctx) {
+            DispatchResponse::Read(bytes) => {
+                entry.size = Some(bytes.len() as u64);
+                Ok(entry)
+            }
+            DispatchResponse::Error { code, message } => Err(route_error(code, message)),
+            _ => Ok(entry),
+        }
+    } else {
+        Ok(entry)
+    }
 }
 
 pub fn framework_list(_ctx: &Ctx, children: Vec<RouteChild>) -> Result<Vec<Entry>, RouteError> {
@@ -2792,5 +2818,65 @@ mod route_error_tests {
             let error = validate_record_id(id).unwrap_err();
             assert!(error.contains("1-128 letters"), "{id:?}: {error}");
         }
+    }
+
+    #[test]
+    fn writable_parameterized_lookup_returns_not_found_for_missing_record() {
+        struct RecordRoute;
+        impl RouteIdentity for RecordRoute {
+            const PATH: &'static str = "deposits/[wallet]/[id].json";
+            const CANONICAL_PATH: &'static str = "deposits/[wallet]/[id].json";
+            const PARAMS: &'static [(&'static str, usize)] = &[("wallet", 1), ("id", 2)];
+        }
+
+        let make_ctx = |id: &str| {
+            Ctx::bind::<RecordRoute>(RawCtx {
+                petal_root: "demo".into(),
+                package_hash: "h".into(),
+                path: format!("deposits/alice/{id}.json"),
+                params: vec![("wallet".into(), "alice".into()), ("id".into(), id.into())],
+                actor: None,
+            })
+        };
+
+        let missing = framework_writable_lookup(&make_ctx("missing"), write_spec(), |_ctx| {
+            not_found("deposit missing")
+        });
+        assert!(matches!(missing, Err(RouteError::NotFound(msg)) if msg == "deposit missing"));
+
+        let existing = framework_writable_lookup(&make_ctx("dep-1"), write_spec(), |_ctx| {
+            DispatchResponse::Read(br#"{"status":"ok"}"#.to_vec())
+        })
+        .expect("existing record should resolve to an entry");
+        assert_eq!(existing.name, "dep-1.json");
+        assert_eq!(existing.kind, EntryKind::File);
+        assert_eq!(existing.mode, 0o644);
+        assert_eq!(existing.size, Some(15));
+    }
+
+    #[test]
+    fn non_parameterized_writable_lookup_does_not_probe_read() {
+        struct StaticWritableRoute;
+        impl RouteIdentity for StaticWritableRoute {
+            const PATH: &'static str = "settings/api-key";
+            const CANONICAL_PATH: &'static str = "settings/api-key";
+            const PARAMS: &'static [(&'static str, usize)] = &[];
+        }
+
+        let ctx = Ctx::bind::<StaticWritableRoute>(RawCtx {
+            petal_root: "demo".into(),
+            package_hash: "h".into(),
+            path: "settings/api-key".into(),
+            params: Vec::new(),
+            actor: None,
+        });
+
+        let entry = framework_writable_lookup(&ctx, write_spec(), |_ctx| {
+            panic!("static writable route lookup must not invoke read")
+        })
+        .expect("static writable route should resolve");
+        assert_eq!(entry.name, "api-key");
+        assert_eq!(entry.kind, EntryKind::File);
+        assert_eq!(entry.mode, 0o644);
     }
 }

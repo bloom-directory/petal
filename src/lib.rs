@@ -9,6 +9,7 @@ pub const ROUTE_PACKAGE: &str = "bloom:route@0.1.0";
 pub const ROUTE_WORLD: &str = "route-file";
 pub const SIGNING_INTERFACE: &str = "bloom:sign/signing@0.2.0";
 pub const KEY_DERIVE_INTERFACE: &str = "bloom:key/derive@0.1.0";
+pub const TX_OUTBOX_INTERFACE: &str = "bloom:tx/outbox@0.2.0";
 pub const PACKAGE_SCHEMA: &str = "bloom.petal.package.v1";
 pub const ROUTE_INDEX_SCHEMA: &str = "bloom.petal.route-index.v1";
 pub const BUILD_MANIFEST_SCHEMA: &str = "bloom.petal.build-manifest.v1";
@@ -212,7 +213,7 @@ pub fn host_interface(import: &str) -> Option<HostInterface> {
         "bloom:store/kv@0.1.0" => Some(HostInterface::StoreKv),
         KEY_DERIVE_INTERFACE => Some(HostInterface::KeyDerive),
         SIGNING_INTERFACE => Some(HostInterface::SignSigning),
-        "bloom:tx/outbox@0.1.0" => Some(HostInterface::TxOutbox),
+        TX_OUTBOX_INTERFACE => Some(HostInterface::TxOutbox),
         "bloom:chain/read@0.1.0" => Some(HostInterface::ChainRead),
         "bloom:vfs/readwrite@0.1.0" => Some(HostInterface::VfsReadwrite),
         "bloom:env/runtime@0.1.0" => Some(HostInterface::EnvRuntime),
@@ -322,6 +323,12 @@ mod tests {
             capability_for_import(KEY_DERIVE_INTERFACE),
             Some("bloom:key.derive")
         );
+        assert_eq!(
+            capability_for_import(TX_OUTBOX_INTERFACE),
+            Some("bloom:tx.outbox")
+        );
+        assert_eq!(host_interface("bloom:tx/outbox@0.1.0"), None);
+        assert_eq!(capability_for_import("bloom:tx/outbox@0.1.0"), None);
         assert_eq!(capability_for_import("bloom:env/runtime@0.1.0"), None);
         assert_eq!(
             capabilities_for_import("bloom:vfs/readwrite@0.1.0"),
@@ -352,8 +359,115 @@ mod tests {
             .find_map(|(path, bytes)| path.ends_with("outbox.wit").then_some(*bytes))
             .expect("outbox WIT");
         let outbox = std::str::from_utf8(outbox).expect("outbox WIT is UTF-8");
+        assert!(outbox.starts_with("package bloom:tx@0.2.0;\n"));
         assert!(outbox.contains("action-id: string"));
         assert!(outbox.contains("expires-ms: u64"));
         assert!(!outbox.contains("ceremony-url"));
+    }
+
+    const FROZEN_WIT_SHAPES: &[(&str, &str, &str)] = &[
+        (
+            "route.wit",
+            "package bloom:route@0.1.0;",
+            "190c847368aadeb239476ed527e656273d4aba3080750c41d0767393c59f1e7b",
+        ),
+        (
+            "deps/chain/chain.wit",
+            "package bloom:chain@0.1.0;",
+            "94060f9f1b50cea0f49a4ef43d34d8e41dd8bb2d552934c0a50c62b78df3dcf8",
+        ),
+        (
+            "deps/env/env.wit",
+            "package bloom:env@0.1.0;",
+            "e6e30d89abd671ef963504123b602c85d0cc7a15da15be9c67b5ae2087b28758",
+        ),
+        (
+            "deps/http/http.wit",
+            "package bloom:http@0.1.0;",
+            "5ab98cc3c40281306e1d6f252a21e2ba870171afce527fb5e2d89f7c14b53429",
+        ),
+        (
+            "deps/key/key.wit",
+            "package bloom:key@0.1.0;",
+            "4228cc969e09fdf4bfb7dc7c1b4a94334fe256ec218e4bd9e3323cd6169aec02",
+        ),
+        (
+            "deps/sign-v0.2/sign.wit",
+            "package bloom:sign@0.2.0;",
+            "c1fc1c684443c5274ab2161e32c56bff80f78ec8133791436accba65192079ec",
+        ),
+        (
+            "deps/store/store.wit",
+            "package bloom:store@0.1.0;",
+            "763dd14c8c540f3a9c6ec57d5d425de324718da7f56aabf9f761fab84fb688ff",
+        ),
+        (
+            "deps/tx/outbox.wit",
+            "package bloom:tx@0.2.0;",
+            "e653d4e7d147aaa1a3c2a5e219815f23dd342048ec922cad39c31e8dbe21c1e5",
+        ),
+        (
+            "deps/vfs/vfs.wit",
+            "package bloom:vfs@0.1.0;",
+            "26ba3e20b8d2f235aeb5817730eab944de2f6589e6f2e7a1a0273be7c7a6abab",
+        ),
+    ];
+
+    fn verify_frozen_wit_file(
+        path: &str,
+        bytes: &[u8],
+        expected_package: &str,
+        expected_sha256: &str,
+    ) -> Result<(), String> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|err| format!("{path}: WIT file is not valid UTF-8: {err}"))?;
+        let first_line = text.lines().next().unwrap_or("");
+        if first_line != expected_package {
+            return Err(format!(
+                "{path}: expected package header {expected_package:?}, got {first_line:?}"
+            ));
+        }
+        let actual_sha256 = hex::encode(Sha256::digest(bytes));
+        if actual_sha256 != expected_sha256 {
+            return Err(format!(
+                "{path} ({expected_package}) changed shape without bumping its WIT version: \
+                 expected sha256 {expected_sha256}, got {actual_sha256}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn released_wit_files_are_frozen_by_version_and_digest() {
+        assert_eq!(
+            WIT_FILES.len(),
+            FROZEN_WIT_SHAPES.len(),
+            "every WIT file in WIT_FILES must have a frozen entry in FROZEN_WIT_SHAPES"
+        );
+        for ((path, bytes), (frozen_path, expected_package, expected_sha256)) in
+            WIT_FILES.iter().zip(FROZEN_WIT_SHAPES.iter())
+        {
+            assert_eq!(path, frozen_path);
+            verify_frozen_wit_file(path, bytes, expected_package, expected_sha256).unwrap();
+        }
+
+        // Proves that modifying a released WIT file without changing its package
+        // version is caught by the freeze check.
+        let (outbox_path, outbox_bytes) = WIT_FILES
+            .iter()
+            .find(|(path, _)| *path == "deps/tx/outbox.wit")
+            .expect("outbox WIT");
+        let (_, expected_pkg, expected_hash) = FROZEN_WIT_SHAPES
+            .iter()
+            .find(|(path, _, _)| *path == "deps/tx/outbox.wit")
+            .expect("frozen outbox WIT");
+        let mut mutated = outbox_bytes.to_vec();
+        mutated.extend_from_slice(b"\n// unversioned shape edit\n");
+        let err =
+            verify_frozen_wit_file(outbox_path, &mutated, expected_pkg, expected_hash).unwrap_err();
+        assert!(
+            err.contains("changed shape without bumping its WIT version"),
+            "{err}"
+        );
     }
 }
