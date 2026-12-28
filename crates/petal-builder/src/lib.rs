@@ -5738,4 +5738,38 @@ mod tests {
         .unwrap();
         check_shared_route_architecture(fixture.path(), &package_config()).unwrap();
     }
+
+    #[test]
+    fn imported_caps_accepts_tx_outbox_020_and_rejects_010_by_name() {
+        // Minimal valid component with one instance type (empty) and one instance import.
+        fn component_with_instance_import(import_name: &str) -> Vec<u8> {
+            let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+            // Component type section (id 7): 1 empty instance type (0x42, 0x00).
+            wasm.extend_from_slice(&[0x07, 0x03, 0x01, 0x42, 0x00]);
+            // Component import section (id 10): 1 import of kind=instance(0x05), type_idx=0.
+            let name_bytes = import_name.as_bytes();
+            let mut section = Vec::new();
+            section.push(0x01); // 1 import
+            section.push(0x00); // kebab/interface name discriminant
+            section.push(name_bytes.len() as u8);
+            section.extend_from_slice(name_bytes);
+            section.push(0x05); // ComponentTypeRef::Instance
+            section.push(0x00); // type index 0
+            wasm.push(0x0a);
+            wasm.push(section.len() as u8);
+            wasm.extend_from_slice(&section);
+            wasm
+        }
+
+        let v020 = component_with_instance_import("bloom:tx/outbox@0.2.0");
+        let caps = imported_caps(&v020).expect("bloom:tx/outbox@0.2.0 should be accepted");
+        assert_eq!(caps, BTreeSet::from(["bloom:tx.outbox"]));
+
+        let v010 = component_with_instance_import("bloom:tx/outbox@0.1.0");
+        let err = imported_caps(&v010).unwrap_err();
+        assert!(
+            err.contains("bloom:tx/outbox@0.1.0"),
+            "expected unsupported version name in error, got: {err}"
+        );
+    }
 }
